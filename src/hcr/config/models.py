@@ -114,6 +114,12 @@ class FeatureSpec:
 
     Attributes:
         windows_months: The 3, 6, 12 and 24 month windows.
+        windowed_aggregations: Functions allowed inside a window, intersected with
+            the functions declared per column.
+        rollup_aggregations: Functions applied to each whole-history stage one
+            column when folding to customer grain.
+        windowed_rollup_aggregations: Functions applied to each windowed stage one
+            column when folding to customer grain.
         application_ratios: Ratio name to expression, all six mandatory.
         sources: Per-source aggregation declaration driving SQL generation.
         configurations: The full and no_ext_source variants.
@@ -122,10 +128,31 @@ class FeatureSpec:
     """
 
     windows_months: tuple[int, ...]
+    windowed_aggregations: tuple[str, ...]
+    rollup_aggregations: tuple[str, ...]
+    windowed_rollup_aggregations: tuple[str, ...]
     application_ratios: dict[str, str]
     sources: dict[str, dict[str, Any]]
     configurations: dict[str, dict[str, Any]]
     selection: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class BaselineConfig:
+    """Parsed baselines section of configs/model.yml.
+
+    Attributes:
+        expected_auc: Reference AUC per baseline name, used to flag a sequence step
+            that lands far from what the literature and the data predict.
+        ext_source_features: The third-party score columns the EXT_SOURCE-only
+            baseline uses.
+        auc_tolerance: Allowed gap between a baseline and its expected AUC before a
+            warning is logged.
+    """
+
+    expected_auc: dict[str, float]
+    ext_source_features: tuple[str, ...]
+    auc_tolerance: float
 
 
 @dataclass(frozen=True)
@@ -143,6 +170,7 @@ class ModelConfig:
         acceptance: The AUC bounds, including the 0.85 leakage alarm and the
             0.95 univariate ceiling.
         fairness_attributes: CODE_GENDER and AGE_BAND.
+        baselines: Expected AUCs and feature list of the mandatory baselines.
         mlflow_experiment_name: Experiment every run is logged under.
     """
 
@@ -154,6 +182,7 @@ class ModelConfig:
     calibration_method: str
     acceptance: dict[str, float]
     fairness_attributes: tuple[str, ...]
+    baselines: BaselineConfig
     mlflow_experiment_name: str
 
 
