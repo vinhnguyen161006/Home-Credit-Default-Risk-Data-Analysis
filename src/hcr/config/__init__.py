@@ -2,7 +2,7 @@
 
 The package is split by responsibility: values reads YAML and checks types, models holds
 the frozen dataclasses, rules holds the business rules a config must satisfy, loaders
-reads each of the five files, and environment reads connection details. Callers import
+reads each of the six files, and environment reads connection details. Callers import
 from hcr.config and never from a submodule, so the split stays an internal detail.
 """
 
@@ -24,6 +24,7 @@ from hcr.config.loaders import (
     EXPECTED_TABLES,
     RANDOM_SEED_KEY,
     load_cost_config,
+    load_dashboard_config,
     load_data_contract,
     load_feature_spec,
     load_model_config,
@@ -33,6 +34,7 @@ from hcr.config.loaders import (
 from hcr.config.models import (
     BaselineConfig,
     CostConfig,
+    DashboardConfig,
     DataContract,
     FeatureSpec,
     ModelConfig,
@@ -56,6 +58,7 @@ __all__ = [
     "BaselineConfig",
     "ConfigError",
     "CostConfig",
+    "DashboardConfig",
     "DataContract",
     "FeatureSpec",
     "ModelConfig",
@@ -63,6 +66,7 @@ __all__ = [
     "SilverRules",
     "TableContract",
     "load_cost_config",
+    "load_dashboard_config",
     "load_data_contract",
     "load_feature_spec",
     "load_model_config",

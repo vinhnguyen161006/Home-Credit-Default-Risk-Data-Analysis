@@ -15,16 +15,38 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from pathlib import Path
+from typing import Final
 
-if TYPE_CHECKING:
-    import polars as pl
+import polars as pl
+from sklearn.metrics import roc_auc_score
+
+from hcr.modeling.baselines import exclude_holdout
+from hcr.paths import (
+    ensure_parent,
+    features_path,
+    holdout_ids_path,
+    silver_path,
+    univariate_auc_path,
+)
+from hcr.split.make_holdout import load_holdout_ids
 
 logger = logging.getLogger(__name__)
 
 UNIVARIATE_AUC_CEILING: Final = 0.95
 EXT_SOURCE_COMBINED_REFERENCE: Final = 0.70
 ABLATION_TOP_FEATURES: Final = 5
+UNIVARIATE_AUC_WARNING: Final = 0.80
+MIN_SCORED_ROWS: Final = 500
+MIN_CLASS_COUNT: Final = 2
+NEUTRAL_AUC: Final = 0.5
+TOP_SCORES_LOGGED: Final = 20
+UNIVARIATE_CHECK_TYPE: Final = "UnivariateAUC"
+ID_COLUMN: Final = "SK_ID_CURR"
+LABEL_COLUMN: Final = "TARGET"
+EXCLUDED_COLUMNS: Final = frozenset({ID_COLUMN, LABEL_COLUMN})
+APPLICATION_TABLE: Final = "application_train"
+FEATURE_VERSION: Final = "v1"
 
 
 class LeakageSuspicionError(Exception):
@@ -71,29 +93,82 @@ class AblationResult:
 def score_column_univariate(values: pl.Series, labels: pl.Series) -> float:
     """Score one column against the label with roc_auc_score.
 
+    Null and NaN rows are dropped rather than imputed: mean imputation pulls the score
+    toward 0.5 and would mask a leaking column that is mostly absent. String and
+    categorical columns are encoded by the training default rate of each category, which
+    gives an upper bound on what the column can rank, so a leaking category cannot slip
+    through unexamined.
+
     Args:
         values: Feature column, may contain nulls.
         labels: TARGET aligned positionally.
 
     Returns:
-        ROC AUC, reflected above 0.5 so a perfectly inverted column scores the same
-        as a perfectly aligned one.
-
-    TODO:
-        - Drop rows where the value is null rather than imputing. Imputing with the
-          mean pulls the score toward 0.5 and would mask a leaking column that is
-          mostly absent.
-        - Return 0.5 when fewer than a few hundred non-null rows remain, or when
-          one class vanishes after dropping nulls. A score from 30 rows is noise
-          that would trigger the gate at random.
-        - Reflect the score: return max(auc, 1 - auc). Direction does not matter for
-          leakage detection, and an uncaught inverted column at 0.02 would pass a
-          one-sided check.
-        - Score categorical columns only after an ordered encoding, or skip them
-          and say so in the report. Silently skipping is how a leaking category
-          column goes unexamined.
+        ROC AUC reflected above 0.5, so a perfectly inverted column scores the same as a
+        perfectly aligned one. Returns NEUTRAL_AUC when fewer than MIN_SCORED_ROWS rows
+        remain or one class vanishes, because a score from a handful of rows is noise.
     """
-    raise NotImplementedError
+    if values.dtype.is_float():
+        values = values.fill_nan(None)
+    pair = pl.DataFrame({"value": values, "label": labels.cast(pl.Int64)}).drop_nulls()
+    if pair.height < MIN_SCORED_ROWS or pair["label"].n_unique() < MIN_CLASS_COUNT:
+        return NEUTRAL_AUC
+    if pair["value"].dtype in (pl.String, pl.Categorical, pl.Enum):
+        pair = pair.with_columns(pl.col("label").mean().over("value").alias("value"))
+    elif pair["value"].dtype == pl.Boolean:
+        pair = pair.with_columns(pl.col("value").cast(pl.Int8))
+    auc = float(roc_auc_score(pair["label"].to_numpy(), pair["value"].to_numpy()))
+    return max(auc, 1.0 - auc)
+
+
+def score_all_columns(frame: pl.DataFrame, labels: pl.Series) -> tuple[UnivariateScore, ...]:
+    """Score every feature column without raising, sorted by AUC descending.
+
+    Ties break on the column name so two runs write identical files.
+    """
+    feature_columns = [name for name in frame.columns if name not in EXCLUDED_COLUMNS]
+    scores = []
+    for name in feature_columns:
+        column = frame.get_column(name)
+        auc = score_column_univariate(column, labels)
+        scores.append(
+            UnivariateScore(
+                column=name,
+                auc=auc,
+                null_fraction=column.null_count() / max(len(column), 1),
+                suspicious=auc > UNIVARIATE_AUC_CEILING,
+            )
+        )
+    return tuple(sorted(scores, key=lambda score: (-score.auc, score.column)))
+
+
+def log_score_distribution(scores: tuple[UnivariateScore, ...]) -> None:
+    """Log the top scores at INFO and warn on every column in the review band.
+
+    The distribution is the diagnostic: a healthy matrix has its best single column near
+    0.60, and seeing that is worth more than a bare pass.
+    """
+    for score in scores[:TOP_SCORES_LOGGED]:
+        logger.info("Univariate AUC %.4f  %s", score.auc, score.column)
+    for score in scores:
+        if UNIVARIATE_AUC_WARNING <= score.auc <= UNIVARIATE_AUC_CEILING:
+            logger.warning("Univariate AUC %.4f is unusually high for %s", score.auc, score.column)
+
+
+def assert_no_suspicious_scores(scores: tuple[UnivariateScore, ...]) -> None:
+    """Raise listing every column above the ceiling, not just the first.
+
+    Raises:
+        LeakageSuspicionError: If any score is flagged suspicious.
+    """
+    offenders = [score for score in scores if score.suspicious]
+    if not offenders:
+        return
+    listing = ", ".join(f"{score.column} ({score.auc:.4f})" for score in offenders)
+    raise LeakageSuspicionError(
+        f"{len(offenders)} column(s) exceed the univariate AUC ceiling "
+        f"{UNIVARIATE_AUC_CEILING}: {listing}"
+    )
 
 
 def run_univariate_gate(
@@ -102,27 +177,47 @@ def run_univariate_gate(
 ) -> tuple[UnivariateScore, ...]:
     """Score every column and flag those above the ceiling.
 
+    The caller passes the training rows only. Scoring the holdout here would read it
+    before its single permitted use.
+
     Returns:
         One score per column, sorted by AUC descending.
 
     Raises:
         LeakageSuspicionError: If any column exceeds UNIVARIATE_AUC_CEILING.
-
-    TODO:
-        - Score every feature column, excluding SK_ID_CURR and TARGET.
-        - Score the training portion only. Scoring the holdout here would read it
-          before the single permitted read, which is exactly the independence the
-          split exists to protect.
-        - Log the top twenty scores at INFO regardless of outcome. The distribution
-          is the diagnostic: a healthy matrix has its best single column near 0.60,
-          and seeing that is worth more than a bare pass.
-        - Raise after scoring everything, listing every offender rather than the
-          first.
-        - Also warn on a column between 0.80 and the ceiling. Nothing in this
-          dataset should score that high alone, so it is worth a look even though
-          it does not stop the run.
     """
-    raise NotImplementedError
+    scores = score_all_columns(frame, labels)
+    log_score_distribution(scores)
+    assert_no_suspicious_scores(scores)
+    return scores
+
+
+def write_score_table(scores: tuple[UnivariateScore, ...], configuration: str) -> Path:
+    """Write the full score table as the Fact_LeakageChecks input and return its path."""
+    table = pl.DataFrame(
+        {
+            "CheckType": [UNIVARIATE_CHECK_TYPE] * len(scores),
+            "Configuration": [configuration] * len(scores),
+            "Feature": [score.column for score in scores],
+            "AUC": [score.auc for score in scores],
+            "NullFraction": [score.null_fraction for score in scores],
+            "IsSuspicious": [int(score.suspicious) for score in scores],
+            "Rank": list(range(1, len(scores) + 1)),
+        },
+        schema={
+            "CheckType": pl.String,
+            "Configuration": pl.String,
+            "Feature": pl.String,
+            "AUC": pl.Float64,
+            "NullFraction": pl.Float64,
+            "IsSuspicious": pl.Int8,
+            "Rank": pl.Int32,
+        },
+    )
+    destination = ensure_parent(univariate_auc_path(configuration))
+    table.write_parquet(destination, compression="zstd")
+    logger.info("Wrote %s univariate scores to %s", len(scores), destination)
+    return destination
 
 
 def run_ablation(
@@ -160,29 +255,39 @@ def run_ablation(
 
 
 def run(configuration: str = "full") -> tuple[UnivariateScore, ...]:
-    """Run the univariate gate over one feature matrix.
+    """Run the univariate gate over the training rows of one feature matrix.
+
+    The score table is written before the gate raises, so the result document can cite
+    the distribution even when the verdict is a failure. The ablation runs separately,
+    from the modelling step where a trained model already exists.
 
     Raises:
         LeakageSuspicionError: If any column exceeds the ceiling.
-
-    TODO:
-        - Read the training rows only, excluding the holdout ids.
-        - Write the full score table to the reports directory, so the result
-          document can cite the distribution rather than only the verdict.
-        - Run the ablation separately, from the modelling step where a trained
-          model already exists; it needs one.
     """
-    raise NotImplementedError
+    features = pl.read_parquet(features_path(FEATURE_VERSION, configuration))
+    applications = pl.read_parquet(
+        silver_path(APPLICATION_TABLE), columns=[ID_COLUMN, LABEL_COLUMN]
+    )
+    training = exclude_holdout(features, load_holdout_ids(holdout_ids_path()))
+    training = training.join(applications, on=ID_COLUMN, how="left")
+    scores = score_all_columns(training, training.get_column(LABEL_COLUMN))
+    log_score_distribution(scores)
+    write_score_table(scores, configuration)
+    assert_no_suspicious_scores(scores)
+    return scores
 
 
 def main() -> None:
     """Entry point for `python -m hcr.quality.leakage_checks`.
 
-    TODO:
-        - Configure logging, call run, exit 1 on LeakageSuspicionError after logging
-          every offending column with its AUC.
+    Exits 1 after logging every offending column when the gate fails.
     """
-    raise NotImplementedError
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    try:
+        run()
+    except LeakageSuspicionError as error:
+        logger.exception("Univariate gate failed")
+        raise SystemExit(1) from error
 
 
 if __name__ == "__main__":

@@ -9,12 +9,36 @@ from typing import Final
 
 import duckdb
 
-from hcr.paths import mart_dir, serving_sql_dir, silver_path
+from hcr.config import DashboardConfig, load_dashboard_config
+from hcr.paths import (
+    feature_iv_path,
+    features_path,
+    gender_proxy_path,
+    holdout_ids_path,
+    mart_dir,
+    serving_sql_dir,
+    silver_path,
+    univariate_auc_path,
+)
 from hcr.serving.dimensions import build_application_dimensions
 
 logger = logging.getLogger(__name__)
 
 APPLICATION_TABLE: Final = "application_train"
+HOLDOUT_SOURCE: Final = "holdout_ids"
+FEATURES_SOURCE: Final = "features"
+ANALYSIS_SOURCES: Final = ("univariate_auc", "feature_iv", "gender_proxy")
+FEATURE_VERSION: Final = "v1"
+FEATURE_CONFIGURATION: Final = "full"
+SILVER_SOURCES: Final = (
+    APPLICATION_TABLE,
+    "bureau",
+    "bureau_balance",
+    "previous_application",
+    "pos_cash_balance",
+    "installments_payments",
+    "credit_card_balance",
+)
 SOURCE_TABLES: Final = (
     APPLICATION_TABLE,
     "bureau",
@@ -23,6 +47,9 @@ SOURCE_TABLES: Final = (
     "pos_cash_balance",
     "installments_payments",
     "credit_card_balance",
+    HOLDOUT_SOURCE,
+    FEATURES_SOURCE,
+    *ANALYSIS_SOURCES,
 )
 SOURCE_VIEWS: Final = {
     "application_train": "source_application",
@@ -32,6 +59,39 @@ SOURCE_VIEWS: Final = {
     "pos_cash_balance": "source_pos_cash",
     "installments_payments": "source_installments",
     "credit_card_balance": "source_credit_card",
+    HOLDOUT_SOURCE: "source_holdout_ids",
+    FEATURES_SOURCE: "source_features",
+    "univariate_auc": "source_univariate_auc",
+    "feature_iv": "source_feature_iv",
+    "gender_proxy": "source_gender_proxy",
+}
+FEATURE_COLUMNS: Final = (
+    "SK_ID_CURR",
+    "FLAG_NO_BUREAU_HISTORY",
+    "FLAG_NO_PREVIOUS_APPLICATION",
+    "FLAG_NO_POS_CASH_HISTORY",
+    "FLAG_NO_INSTALMENT_HISTORY",
+    "FLAG_NO_CREDIT_CARD_HISTORY",
+    "BURO_CREDIT_DAY_OVERDUE_MAX",
+    "BURO_AMT_CREDIT_SUM_OVERDUE_MAX",
+    "PREV_STATUS_IS_REFUSED_SUM",
+    "INST_PAYMENT_DELAY_DAYS_MAX_MAX",
+    "INST_IS_LATE_MEAN_MEAN",
+    "CC_UTILIZATION_MEAN_MEAN",
+)
+INDEPENDENT_FACT_QUERIES: Final = {
+    "Fact_LeakageChecks": (
+        "SELECT CheckType, Configuration, Feature, AUC, NullFraction, IsSuspicious, Rank "
+        "FROM source_univariate_auc ORDER BY Rank"
+    ),
+    "Fact_FeatureIV": (
+        "SELECT Feature, Bin, BinOrder, N, BadRate, WOE, IVContribution, IV "
+        "FROM source_feature_iv ORDER BY Feature, BinOrder"
+    ),
+    "Fact_FairnessMetrics": (
+        'SELECT Attribute, "Group", Dataset, N, Positives, AUC, CI_Low, CI_High '
+        'FROM source_gender_proxy ORDER BY Attribute, "Group", Dataset'
+    ),
 }
 DIMENSION_TABLES: Final = (
     "Dim_Customer",
@@ -44,11 +104,18 @@ DIMENSION_TABLES: Final = (
     "Dim_AgeBand",
     "Dim_IncomeBand",
     "Dim_RiskBand",
+    "Dim_Gender",
+    "Dim_IncomeType",
+    "Dim_ExtSourceBand",
+    "Dim_DelinquencyBand",
+    "Dim_PrevRefusalBand",
+    "Dim_Threshold",
 )
 FACT_TABLES: Final = (
     "Fact_Application",
     "Fact_BureauLoan",
     "Fact_PreviousApplication",
+    *INDEPENDENT_FACT_QUERIES,
 )
 MART_TABLES: Final = (*DIMENSION_TABLES, *FACT_TABLES)
 DIMENSION_SQL_VIEWS: Final = {
@@ -62,6 +129,12 @@ DIMENSION_SQL_VIEWS: Final = {
     "Dim_AgeBand": "dim_age_band",
     "Dim_IncomeBand": "dim_income_band",
     "Dim_RiskBand": "dim_risk_band",
+    "Dim_Gender": "dim_gender",
+    "Dim_IncomeType": "dim_income_type",
+    "Dim_ExtSourceBand": "dim_ext_source_band",
+    "Dim_DelinquencyBand": "dim_delinquency_band",
+    "Dim_PrevRefusalBand": "dim_prev_refusal_band",
+    "Dim_Threshold": "dim_threshold",
 }
 EXPECTED_APPLICATION_ROWS: Final = 307511
 UNKNOWN_KEY: Final = -1
@@ -82,7 +155,7 @@ def _register_source_views(
     for table in SOURCE_TABLES:
         path = source_paths[table]
         if not path.is_file():
-            raise FileNotFoundError(f"Silver Parquet for {table} does not exist: {path}")
+            raise FileNotFoundError(f"Source Parquet for {table} does not exist: {path}")
         source_view = SOURCE_VIEWS[table]
         connection.execute(
             f"CREATE VIEW {source_view} AS SELECT * FROM read_parquet({_sql_literal(str(path))})"
@@ -101,6 +174,59 @@ def _validate_unique_source_keys(connection: duckdb.DuckDBPyConnection) -> None:
         ).fetchone()
         if duplicate is not None:
             raise ValueError(f"{table} repeats {key} value {duplicate[0]}")
+
+
+def _validate_feature_columns(connection: duckdb.DuckDBPyConnection) -> None:
+    available = {row[0] for row in connection.execute("DESCRIBE source_features").fetchall()}
+    missing = [column for column in FEATURE_COLUMNS if column not in available]
+    if missing:
+        raise ValueError(f"Feature matrix lacks columns the fact needs: {missing}")
+    duplicate = connection.execute(
+        "SELECT SK_ID_CURR FROM source_features GROUP BY SK_ID_CURR HAVING COUNT(*) > 1 LIMIT 1"
+    ).fetchone()
+    if duplicate is not None:
+        raise ValueError(f"source_features repeats SK_ID_CURR value {duplicate[0]}")
+
+
+def _validate_holdout_coverage(connection: duckdb.DuckDBPyConnection) -> None:
+    duplicate = connection.execute(
+        "SELECT SK_ID_CURR FROM source_holdout_ids GROUP BY SK_ID_CURR HAVING COUNT(*) > 1 LIMIT 1"
+    ).fetchone()
+    if duplicate is not None:
+        raise ValueError(f"Holdout list repeats SK_ID_CURR value {duplicate[0]}")
+    unknown = connection.execute(
+        "SELECT SK_ID_CURR FROM source_holdout_ids "
+        "WHERE SK_ID_CURR NOT IN (SELECT SK_ID_CURR FROM source_application) LIMIT 1"
+    ).fetchone()
+    if unknown is not None:
+        raise ValueError(f"Holdout id {unknown[0]} is not an application")
+
+
+def _validate_no_suspicious_leakage(connection: duckdb.DuckDBPyConnection, path: Path) -> None:
+    suspicious = connection.execute(
+        f"SELECT Feature FROM read_parquet({_sql_literal(str(path))}) "
+        "WHERE IsSuspicious = 1 LIMIT 1"
+    ).fetchone()
+    if suspicious is not None:
+        raise ValueError(f"Column {suspicious[0]} exceeds the univariate AUC ceiling")
+
+
+def _register_derived_views(connection: duckdb.DuckDBPyConnection) -> None:
+    connection.execute(
+        f"CREATE VIEW application_ext_source AS {_read_sql('application_ext_source.sql')}"
+    )
+
+
+def _write_independent_facts(
+    connection: duckdb.DuckDBPyConnection, temporary_dir: Path
+) -> dict[str, int]:
+    row_counts: dict[str, int] = {}
+    for table, query in INDEPENDENT_FACT_QUERIES.items():
+        destination = temporary_dir / f"{table}.parquet"
+        _copy_query(connection, query, destination)
+        row_counts[table] = _count_rows(connection, destination)
+    _validate_no_suspicious_leakage(connection, temporary_dir / "Fact_LeakageChecks.parquet")
+    return row_counts
 
 
 def _validate_previous_customer_keys(connection: duckdb.DuckDBPyConnection) -> None:
@@ -224,6 +350,7 @@ def _publish_files(temporary_dir: Path, output_dir: Path) -> None:
 def build_mart(
     source_paths: dict[str, Path],
     output_dir: Path,
+    dashboard_config: DashboardConfig,
     expected_application_rows: int | None = EXPECTED_APPLICATION_ROWS,
 ) -> dict[str, int]:
     """Build the serving mart from the seven Silver Parquet sources.
@@ -243,11 +370,16 @@ def build_mart(
             _register_source_views(connection, source_paths)
             _validate_unique_source_keys(connection)
             _validate_previous_customer_keys(connection)
+            _validate_feature_columns(connection)
+            _validate_holdout_coverage(connection)
+            _register_derived_views(connection)
 
             customer_path = temporary_dir / "Dim_Customer.parquet"
             row_counts["Dim_Customer"] = _write_customer_dimension(connection, customer_path)
             _validate_customer_unknown_member(connection, customer_path)
-            row_counts.update(build_application_dimensions(connection, temporary_dir))
+            row_counts.update(
+                build_application_dimensions(connection, temporary_dir, dashboard_config)
+            )
             _register_category_dimensions(connection)
 
             for table, filename in (
@@ -316,6 +448,8 @@ def build_mart(
                 previous_rows,
             )
 
+            row_counts.update(_write_independent_facts(connection, temporary_dir))
+
             _publish_files(temporary_dir, output_dir)
         finally:
             connection.close()
@@ -327,8 +461,15 @@ def build_mart(
 
 def run() -> dict[str, int]:
     """Build the BI mart from the seven existing Silver Parquet files."""
-    source_paths = {table: silver_path(table) for table in SOURCE_TABLES}
-    return build_mart(source_paths, mart_dir())
+    source_paths = {
+        **{table: silver_path(table) for table in SILVER_SOURCES},
+        HOLDOUT_SOURCE: holdout_ids_path(),
+        FEATURES_SOURCE: features_path(FEATURE_VERSION, FEATURE_CONFIGURATION),
+        "univariate_auc": univariate_auc_path(FEATURE_CONFIGURATION),
+        "feature_iv": feature_iv_path(),
+        "gender_proxy": gender_proxy_path(),
+    }
+    return build_mart(source_paths, mart_dir(), load_dashboard_config())
 
 
 def main() -> None:
