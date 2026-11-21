@@ -28,20 +28,29 @@ STAGING_PREFIX: Final = "stg_"
 BATCH_SIZE: Final = 10000
 NVARCHAR_SAFETY_MARGIN: Final = 1.2
 MAX_INDEXED_STRING_LENGTH: Final = 850
-PRIMARY_KEYS: Final = {
-    "Dim_Customer": "CustomerKey",
-    "Dim_Occupation": "OccupationKey",
-    "Dim_Organization": "OrgKey",
-    "Dim_Education": "EducationKey",
-    "Dim_ContractType": "ContractKey",
-    "Dim_HousingType": "HousingKey",
-    "Dim_FamilyStatus": "FamilyKey",
-    "Dim_AgeBand": "AgeBandKey",
-    "Dim_IncomeBand": "IncomeBandKey",
-    "Dim_RiskBand": "RiskBandKey",
-    "Fact_Application": "SK_ID_CURR",
-    "Fact_BureauLoan": "SK_ID_BUREAU",
-    "Fact_PreviousApplication": "SK_ID_PREV",
+PRIMARY_KEYS: Final[dict[str, tuple[str, ...]]] = {
+    "Dim_Customer": ("CustomerKey",),
+    "Dim_Occupation": ("OccupationKey",),
+    "Dim_Organization": ("OrgKey",),
+    "Dim_Education": ("EducationKey",),
+    "Dim_ContractType": ("ContractKey",),
+    "Dim_HousingType": ("HousingKey",),
+    "Dim_FamilyStatus": ("FamilyKey",),
+    "Dim_AgeBand": ("AgeBandKey",),
+    "Dim_IncomeBand": ("IncomeBandKey",),
+    "Dim_RiskBand": ("RiskBandKey",),
+    "Dim_Gender": ("GenderKey",),
+    "Dim_IncomeType": ("IncomeTypeKey",),
+    "Dim_ExtSourceBand": ("ExtSourceBandKey",),
+    "Dim_DelinquencyBand": ("DelinquencyBandKey",),
+    "Dim_PrevRefusalBand": ("PrevRefusalBandKey",),
+    "Dim_Threshold": ("Threshold",),
+    "Fact_Application": ("SK_ID_CURR",),
+    "Fact_BureauLoan": ("SK_ID_BUREAU",),
+    "Fact_PreviousApplication": ("SK_ID_PREV",),
+    "Fact_LeakageChecks": ("CheckType", "Configuration", "Feature"),
+    "Fact_FeatureIV": ("Feature", "BinOrder"),
+    "Fact_FairnessMetrics": ("Attribute", "Group", "Dataset"),
 }
 FOREIGN_KEYS: Final = (
     ("Fact_Application", "CustomerKey", "Dim_Customer", "CustomerKey"),
@@ -54,11 +63,18 @@ FOREIGN_KEYS: Final = (
     ("Fact_Application", "AgeBandKey", "Dim_AgeBand", "AgeBandKey"),
     ("Fact_Application", "IncomeBandKey", "Dim_IncomeBand", "IncomeBandKey"),
     ("Fact_Application", "RiskBandKey", "Dim_RiskBand", "RiskBandKey"),
+    ("Fact_Application", "GenderKey", "Dim_Gender", "GenderKey"),
+    ("Fact_Application", "IncomeTypeKey", "Dim_IncomeType", "IncomeTypeKey"),
+    ("Fact_Application", "ExtSourceBandKey", "Dim_ExtSourceBand", "ExtSourceBandKey"),
+    ("Fact_Application", "DelinquencyBandKey", "Dim_DelinquencyBand", "DelinquencyBandKey"),
+    ("Fact_Application", "PrevRefusalBandKey", "Dim_PrevRefusalBand", "PrevRefusalBandKey"),
     ("Fact_BureauLoan", "CustomerKey", "Dim_Customer", "CustomerKey"),
     ("Fact_PreviousApplication", "CustomerKey", "Dim_Customer", "CustomerKey"),
 )
-NON_NULL_COLUMNS: Final = frozenset(PRIMARY_KEYS.items()) | frozenset(
-    (table, column) for table, column, _, _ in FOREIGN_KEYS
+NON_NULL_COLUMNS: Final = (
+    frozenset((table, column) for table, columns in PRIMARY_KEYS.items() for column in columns)
+    | frozenset((table, column) for table, column, _, _ in FOREIGN_KEYS)
+    | frozenset({("Fact_Application", "IsHoldout")})
 )
 
 
@@ -233,11 +249,12 @@ def create_constraints(connection: pyodbc.Connection) -> int:
     """Add primary and foreign keys to the newly published mart tables."""
     cursor = connection.cursor()
     created = 0
-    for table, column in PRIMARY_KEYS.items():
+    for table, columns in PRIMARY_KEYS.items():
         constraint = _quote_identifier(f"PK_{table}")
+        key_list = ", ".join(_quote_identifier(column) for column in columns)
         cursor.execute(
             f"ALTER TABLE dbo.{_quote_identifier(table)} "
-            f"ADD CONSTRAINT {constraint} PRIMARY KEY ({_quote_identifier(column)})"
+            f"ADD CONSTRAINT {constraint} PRIMARY KEY ({key_list})"
         )
         created += 1
     for table, column, dimension, dimension_key in FOREIGN_KEYS:
@@ -262,16 +279,18 @@ def gate_referential_integrity(connection: pyodbc.Connection) -> int:
     total_orphans = 0
     for table, column, dimension, dimension_key in FOREIGN_KEYS:
         cursor.execute(
-            f"SELECT COUNT(*) FROM dbo.{_quote_identifier(table)} AS fact "
+            f"SELECT COUNT(*), MIN(fact.{_quote_identifier(column)}) "
+            f"FROM dbo.{_quote_identifier(table)} AS fact "
             f"LEFT JOIN dbo.{_quote_identifier(dimension)} AS dimension "
             f"ON fact.{_quote_identifier(column)} = "
             f"dimension.{_quote_identifier(dimension_key)} "
             f"WHERE dimension.{_quote_identifier(dimension_key)} IS NULL"
         )
-        count = cursor.fetchone()[0]
+        count, sample_value = cursor.fetchone()
         if count:
             raise LoadError(
-                f"{table}.{column} has {count} orphan values in {dimension}.{dimension_key}"
+                f"{table}.{column} has {count} orphan values in {dimension}.{dimension_key}, "
+                f"for example {sample_value}"
             )
         total_orphans += int(count)
     return total_orphans

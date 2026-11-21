@@ -1,0 +1,51 @@
+meta:
+  step: 8
+  purpose: Grouping rules for dashboard dimensions and settings for the training-set analyses behind it.
+  rationale: >-
+    Values that a reader may want to change live here rather than in a module. Every
+    analysis that feeds the dashboard is computed on training rows only, so nothing seen
+    on the dashboard can feed back into the model.
+
+income_type:
+  min_applications: 1000
+  other_label: Other
+  rationale: >-
+    Income types with fewer applications than the threshold are merged into one group.
+    A rate over a few dozen applications is noise and would draw a bar that looks like a
+    finding.
+
+information_value:
+  quantile_bins: 10
+  woe_smoothing: 0.5
+  features:
+    - EXT_SOURCE_1
+    - EXT_SOURCE_2
+    - EXT_SOURCE_3
+    - AMT_INCOME_TOTAL
+    - AMT_CREDIT
+    - APP_CREDIT_INCOME_RATIO
+    - APP_ANNUITY_INCOME_RATIO
+    - APP_CREDIT_GOODS_RATIO
+    - APP_EMPLOYED_BIRTH_RATIO
+    - REGION_RATING_CLIENT
+    - OWN_CAR_AGE
+    - NAME_EDUCATION_TYPE
+    - NAME_INCOME_TYPE
+    - OCCUPATION_TYPE
+    - NAME_FAMILY_STATUS
+    - NAME_HOUSING_TYPE
+    - PREV_STATUS_IS_REFUSED_SUM
+    - INST_PAYMENT_DELAY_DAYS_MAX_MAX
+    - INST_IS_LATE_MEAN_MEAN
+    - BURO_CREDIT_DAY_OVERDUE_MAX
+    - CC_UTILIZATION_MEAN_MEAN
+  rationale: >-
+    The variables shown on dashboard pages 2 and 3, fixed before any result was seen.
+    Gender and age are left out on purpose: a ranking of predictive strength that lists
+    protected attributes invites using them as decision rules.
+  binning_note: >-
+    Numeric variables are split at training quantiles into at most quantile_bins bins,
+    plus one bin for missing values. Category variables get one bin per category.
+  smoothing_note: >-
+    The smoothing constant is added to the good and bad counts of every bin, so a bin
+    with no defaults gets a finite weight of evidence instead of infinity.

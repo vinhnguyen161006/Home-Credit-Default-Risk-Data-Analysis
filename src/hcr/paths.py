@@ -34,6 +34,7 @@ MODELS_DIR_NAME: Final = "models"
 REPORTS_DIR_NAME: Final = "reports"
 FIGURES_DIR_NAME: Final = "figures"
 MART_DIR_NAME: Final = "mart"
+QUALITY_DIR_NAME: Final = "quality"
 DUCKDB_TEMP_DIR_NAME: Final = "duckdb_tmp"
 
 HOLDOUT_IDS_FILENAME: Final = "holdout_ids.parquet"
@@ -167,6 +168,26 @@ def models_dir() -> Path:
 def mart_dir() -> Path:
     """Return the directory holding compact serving tables for Power BI."""
     return data_dir() / MART_DIR_NAME
+
+
+def quality_dir() -> Path:
+    """Return the directory holding feature quality and analysis results for the dashboard."""
+    return data_dir() / QUALITY_DIR_NAME
+
+
+def univariate_auc_path(configuration: str) -> Path:
+    """Return the univariate AUC score table for one feature configuration."""
+    return quality_dir() / f"univariate_auc_{configuration}{PARQUET_SUFFIX}"
+
+
+def feature_iv_path() -> Path:
+    """Return the information value table computed on the training rows."""
+    return quality_dir() / f"feature_iv{PARQUET_SUFFIX}"
+
+
+def gender_proxy_path() -> Path:
+    """Return the gender proxy AUC table computed on the training rows."""
+    return quality_dir() / f"gender_proxy{PARQUET_SUFFIX}"
 
 
 def duckdb_temp_dir() -> Path:

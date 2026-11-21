@@ -207,3 +207,23 @@ class CostConfig:
     loss_given_default: float
     threshold_grid: dict[str, float]
     decile_count: int
+
+
+@dataclass(frozen=True)
+class DashboardConfig:
+    """Parsed configs/dashboard.yml.
+
+    Attributes:
+        min_income_type_applications: Income types below this application count merge
+            into one group.
+        other_income_type_label: Name of that merged group.
+        iv_features: Variables scored for information value, fixed before any result.
+        iv_quantile_bins: Maximum number of quantile bins for a numeric variable.
+        woe_smoothing: Constant added to the good and bad counts of every bin.
+    """
+
+    min_income_type_applications: int
+    other_income_type_label: str
+    iv_features: tuple[str, ...]
+    iv_quantile_bins: int
+    woe_smoothing: float

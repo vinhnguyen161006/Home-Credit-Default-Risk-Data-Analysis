@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help install all ingest contracts silver split features gates train evaluate serve \
-        readme test lint format typecheck check clean mssql-up mssql-down baselines
+        readme test lint format typecheck check clean mssql-up mssql-down baselines \
+        leakage iv gender-proxy dashboard-inputs
 
 PY := uv run
 SRC := src/hcr
@@ -17,6 +18,10 @@ help:
 	@echo "baselines  step 7  mandatory baselines 0-2 on the training split, logged to MLflow"
 	@echo "train      step 7  LightGBM CV, calibration, threshold"
 	@echo "evaluate   open the holdout exactly once and write the final report"
+	@echo "leakage    univariate AUC gate on training rows, writes data/quality"
+	@echo "iv         information value per dashboard variable, training rows"
+	@echo "gender-proxy  AUC of features predicting gender, training rows"
+	@echo "dashboard-inputs  leakage, iv and gender-proxy in one command"
 	@echo "serve      step 8  build star schema and load SQL Server"
 	@echo "readme     fill README metrics from MLflow"
 	@echo "test       run the test suite"
@@ -64,6 +69,17 @@ evaluate:
 	$(PY) -m hcr.evaluation.holdout_report
 	$(PY) -m hcr.evaluation.fairness
 	$(PY) -m hcr.evaluation.explain
+
+leakage:
+	$(PY) -m hcr.quality.leakage_checks
+
+iv:
+	$(PY) -m hcr.quality.information_value
+
+gender-proxy:
+	$(PY) -m hcr.evaluation.gender_proxy
+
+dashboard-inputs: leakage iv gender-proxy
 
 serve:
 	$(PY) -m hcr.serving.build_star
