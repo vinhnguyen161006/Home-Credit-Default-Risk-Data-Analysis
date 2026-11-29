@@ -52,6 +52,9 @@ ORDERED_DIMENSIONS: Final = (
     "Dim_Education",
     "Dim_ExtSourceBand",
     "Dim_DelinquencyBand",
+    "Dim_UtilizationBand",
+    "Dim_EmploymentBand",
+    "Dim_PaymentRatioBand",
     "Dim_PrevRefusalBand",
     "Dim_IncomeType",
 )

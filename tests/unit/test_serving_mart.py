@@ -6,6 +6,7 @@ import hashlib
 from decimal import Decimal
 from pathlib import Path
 
+import duckdb
 import polars as pl
 import pytest
 
@@ -450,3 +451,185 @@ def test_mart_copies_independent_fact_tables(tmp_path: Path) -> None:
 def test_suspicious_univariate_row_blocks_the_mart(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="EXT_SOURCE_3 exceeds"):
         build(tmp_path, suspicious=1)
+
+
+def test_fact_carries_application_context_columns(tmp_path: Path) -> None:
+    _, output_dir = build(
+        tmp_path,
+        application_overrides={
+            "CNT_CHILDREN": [2, 0, 0, 0],
+            "DEF_30_CNT_SOCIAL_CIRCLE": [1.0, 0.0, 0.0, 0.0],
+            "AMT_REQ_CREDIT_BUREAU_YEAR": [None, 0.0, 0.0, 0.0],
+            "REG_CITY_NOT_WORK_CITY": [1, 0, 0, 0],
+            "HOUR_APPR_PROCESS_START": [9, 10, 10, 10],
+            "WEEKDAY_APPR_PROCESS_START": ["SUNDAY", "MONDAY", "MONDAY", "MONDAY"],
+        },
+    )
+
+    rows = query_parquet(
+        output_dir,
+        "Fact_Application",
+        "CNT_CHILDREN, DEF_30_CNT_SOCIAL_CIRCLE, AMT_REQ_CREDIT_BUREAU_YEAR, "
+        "REG_CITY_NOT_WORK_CITY, HOUR_APPR_PROCESS_START, WEEKDAY_ORDER",
+        "SK_ID_CURR",
+    )
+
+    assert rows[0] == (2, 1.0, None, 1, 9, 7)
+    assert rows[1][5] == 1
+
+
+def test_credit_ratios_are_null_on_zero_or_missing_denominator(tmp_path: Path) -> None:
+    _, output_dir = build(
+        tmp_path,
+        row_count=3,
+        application_overrides={
+            "AMT_CREDIT": [200000.0, 200000.0, 200000.0],
+            "AMT_ANNUITY": [10000.0, 0.0, None],
+            "AMT_GOODS_PRICE": [160000.0, None, 0.0],
+        },
+    )
+
+    rows = query_parquet(
+        output_dir,
+        "Fact_Application",
+        "CREDIT_ANNUITY_RATIO, CREDIT_GOODS_RATIO, CREDIT_ANNUITY_QUINTILE",
+        "SK_ID_CURR",
+    )
+
+    assert [row[0] for row in rows] == [20.0, None, None]
+    assert [row[1] for row in rows] == [1.25, None, None]
+    assert rows[1][2] is None
+
+
+def test_ratio_quintiles_split_non_null_rows_evenly(tmp_path: Path) -> None:
+    _, output_dir = build(
+        tmp_path,
+        row_count=11,
+        application_overrides={
+            "AMT_INCOME_TOTAL": [100000.0] * 10 + [None],
+            "AMT_CREDIT": [100000.0 * step for step in range(1, 12)],
+        },
+    )
+
+    rows = query_parquet(output_dir, "Fact_Application", "CREDIT_INCOME_QUINTILE", "SK_ID_CURR")
+
+    assert [row[0] for row in rows[:10]] == [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+    assert rows[10][0] is None
+
+
+def _band_labels(output_dir: Path, key: str, dimension: str, label: str) -> list[str]:
+    connection = duckdb.connect()
+    try:
+        rows = connection.execute(
+            f"SELECT dim.{label} FROM read_parquet(?) AS fact "
+            f"LEFT JOIN read_parquet(?) AS dim ON fact.{key} = dim.{key} ORDER BY fact.SK_ID_CURR",
+            [
+                str(output_dir / "Fact_Application.parquet"),
+                str(output_dir / f"{dimension}.parquet"),
+            ],
+        ).fetchall()
+    finally:
+        connection.close()
+    return [row[0] for row in rows]
+
+
+def _utilization_bands(output_dir: Path) -> list[str]:
+    return _band_labels(output_dir, "UtilizationBandKey", "Dim_UtilizationBand", "UTILIZATION_BAND")
+
+
+def _payment_ratio_bands(output_dir: Path) -> list[str]:
+    return _band_labels(
+        output_dir, "PaymentRatioBandKey", "Dim_PaymentRatioBand", "PAYMENT_RATIO_BAND"
+    )
+
+
+def test_utilization_band_separates_no_card_from_unknown(tmp_path: Path) -> None:
+    _, output_dir = build(
+        tmp_path,
+        feature_overrides={
+            "FLAG_NO_CREDIT_CARD_HISTORY": [1.0, 0.0, 0.0, 0.0],
+            "CC_UTILIZATION_MEAN_MEAN": [None, None, 0.1, 0.1],
+        },
+    )
+
+    assert _utilization_bands(output_dir)[:2] == ["No credit card", "Unknown"]
+
+
+def test_utilization_band_edges(tmp_path: Path) -> None:
+    _, output_dir = build(
+        tmp_path,
+        row_count=6,
+        feature_overrides={"CC_UTILIZATION_MEAN_MEAN": [0.0, 0.29, 0.3, 0.8, 1.0, 1.2]},
+    )
+
+    assert _utilization_bands(output_dir) == [
+        "0%",
+        "0-30%",
+        "30-50%",
+        "80-100%",
+        "80-100%",
+        "Over 100%",
+    ]
+
+
+def test_employment_band_puts_unemployed_in_own_band(tmp_path: Path) -> None:
+    _, output_dir = build(
+        tmp_path,
+        application_overrides={
+            "FLAG_NO_EMPLOYMENT": [1, 0, 0, 0],
+            "EMPLOYMENT_YEARS": [None, None, 0.5, 20.0],
+        },
+    )
+
+    bands = _band_labels(output_dir, "EmploymentBandKey", "Dim_EmploymentBand", "EMPLOYMENT_BAND")
+
+    assert bands == ["Not employed", "Unknown", "<1 year", "20+ years"]
+
+
+def test_payment_ratio_band_edges(tmp_path: Path) -> None:
+    _, output_dir = build(
+        tmp_path,
+        row_count=5,
+        feature_overrides={"INST_PAYMENT_RATIO_MEAN_MEAN": [0.49, 0.9, 0.99, 1.01, 1.02]},
+    )
+
+    assert _payment_ratio_bands(output_dir) == [
+        "Under 50%",
+        "90-99%",
+        "Paid in full",
+        "Paid in full",
+        "Overpaid",
+    ]
+
+
+def test_payment_ratio_band_separates_no_history_from_unknown(tmp_path: Path) -> None:
+    _, output_dir = build(
+        tmp_path,
+        feature_overrides={
+            "FLAG_NO_INSTALMENT_HISTORY": [1.0, 0.0, 0.0, 0.0],
+            "INST_PAYMENT_RATIO_MEAN_MEAN": [None, None, 1.0, 1.0],
+        },
+    )
+
+    assert _payment_ratio_bands(output_dir)[:2] == ["No instalment history", "Unknown"]
+
+
+def test_leakage_checks_split_feature_into_family_and_window(tmp_path: Path) -> None:
+    _, output_dir = build(
+        tmp_path,
+        leakage_features=(
+            "INST_IS_LATE_MEAN_MEAN",
+            "INST_IS_LATE_MEAN_MEAN_3M",
+            "INST_IS_LATE_MEAN_MEAN_24M",
+        ),
+    )
+
+    rows = query_parquet(
+        output_dir, "Fact_LeakageChecks", "Feature, MetricFamily, WindowMonths", "Feature"
+    )
+
+    assert rows == [
+        ("INST_IS_LATE_MEAN_MEAN", "INST_IS_LATE_MEAN_MEAN", None),
+        ("INST_IS_LATE_MEAN_MEAN_24M", "INST_IS_LATE_MEAN_MEAN", 24),
+        ("INST_IS_LATE_MEAN_MEAN_3M", "INST_IS_LATE_MEAN_MEAN", 3),
+    ]

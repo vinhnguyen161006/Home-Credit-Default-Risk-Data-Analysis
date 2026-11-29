@@ -21,6 +21,41 @@ WITH application_bands AS (
         AMT_ANNUITY,
         AMT_INCOME_TOTAL,
         AMT_GOODS_PRICE,
+        CNT_CHILDREN,
+        CNT_FAM_MEMBERS,
+        DEF_30_CNT_SOCIAL_CIRCLE,
+        AMT_REQ_CREDIT_BUREAU_YEAR,
+        REG_REGION_NOT_LIVE_REGION,
+        REG_REGION_NOT_WORK_REGION,
+        LIVE_REGION_NOT_WORK_REGION,
+        REG_CITY_NOT_LIVE_CITY,
+        REG_CITY_NOT_WORK_CITY,
+        LIVE_CITY_NOT_WORK_CITY,
+        HOUR_APPR_PROCESS_START,
+        WEEKDAY_APPR_PROCESS_START,
+        CASE WEEKDAY_APPR_PROCESS_START
+            WHEN 'MONDAY' THEN 1
+            WHEN 'TUESDAY' THEN 2
+            WHEN 'WEDNESDAY' THEN 3
+            WHEN 'THURSDAY' THEN 4
+            WHEN 'FRIDAY' THEN 5
+            WHEN 'SATURDAY' THEN 6
+            WHEN 'SUNDAY' THEN 7
+        END::TINYINT AS WEEKDAY_ORDER,
+        AMT_CREDIT / NULLIF(AMT_INCOME_TOTAL, 0) AS CREDIT_INCOME_RATIO,
+        AMT_ANNUITY / NULLIF(AMT_INCOME_TOTAL, 0) AS ANNUITY_INCOME_RATIO,
+        AMT_CREDIT / NULLIF(AMT_ANNUITY, 0) AS CREDIT_ANNUITY_RATIO,
+        AMT_CREDIT / NULLIF(AMT_GOODS_PRICE, 0) AS CREDIT_GOODS_RATIO,
+        CASE
+            WHEN FLAG_NO_EMPLOYMENT = 1 THEN 'Not employed'
+            WHEN EMPLOYMENT_YEARS IS NULL THEN 'Unknown'
+            WHEN EMPLOYMENT_YEARS < 1 THEN '<1 year'
+            WHEN EMPLOYMENT_YEARS < 3 THEN '1-3 years'
+            WHEN EMPLOYMENT_YEARS < 5 THEN '3-5 years'
+            WHEN EMPLOYMENT_YEARS < 10 THEN '5-10 years'
+            WHEN EMPLOYMENT_YEARS < 20 THEN '10-20 years'
+            ELSE '20+ years'
+        END AS EMPLOYMENT_BAND,
         CASE
             WHEN AGE_YEARS IS NULL THEN 'Unknown'
             WHEN AGE_YEARS < 25 THEN '<25'
@@ -72,8 +107,47 @@ history_bands AS (
             WHEN PREV_STATUS_IS_REFUSED_SUM = 0 THEN 'Never refused'
             WHEN PREV_STATUS_IS_REFUSED_SUM = 1 THEN 'Refused once'
             ELSE 'Refused 2+'
-        END AS PREV_REFUSAL_BAND
+        END AS PREV_REFUSAL_BAND,
+        CASE
+            WHEN FLAG_NO_CREDIT_CARD_HISTORY = 1 THEN 'No credit card'
+            WHEN CC_UTILIZATION_MEAN_MEAN IS NULL THEN 'Unknown'
+            WHEN CC_UTILIZATION_MEAN_MEAN = 0 THEN '0%'
+            WHEN CC_UTILIZATION_MEAN_MEAN < 0.3 THEN '0-30%'
+            WHEN CC_UTILIZATION_MEAN_MEAN < 0.5 THEN '30-50%'
+            WHEN CC_UTILIZATION_MEAN_MEAN < 0.8 THEN '50-80%'
+            WHEN CC_UTILIZATION_MEAN_MEAN <= 1.0 THEN '80-100%'
+            ELSE 'Over 100%'
+        END AS UTILIZATION_BAND,
+        CASE
+            WHEN FLAG_NO_INSTALMENT_HISTORY = 1 THEN 'No instalment history'
+            WHEN INST_PAYMENT_RATIO_MEAN_MEAN IS NULL THEN 'Unknown'
+            WHEN INST_PAYMENT_RATIO_MEAN_MEAN < 0.5 THEN 'Under 50%'
+            WHEN INST_PAYMENT_RATIO_MEAN_MEAN < 0.9 THEN '50-90%'
+            WHEN INST_PAYMENT_RATIO_MEAN_MEAN < 0.99 THEN '90-99%'
+            WHEN INST_PAYMENT_RATIO_MEAN_MEAN <= 1.01 THEN 'Paid in full'
+            ELSE 'Overpaid'
+        END AS PAYMENT_RATIO_BAND
     FROM source_features
+),
+credit_income_quintiles AS (
+    SELECT SK_ID_CURR, NTILE(5) OVER (ORDER BY CREDIT_INCOME_RATIO, SK_ID_CURR)::TINYINT AS QUINTILE
+    FROM application_bands
+    WHERE CREDIT_INCOME_RATIO IS NOT NULL
+),
+annuity_income_quintiles AS (
+    SELECT SK_ID_CURR, NTILE(5) OVER (ORDER BY ANNUITY_INCOME_RATIO, SK_ID_CURR)::TINYINT AS QUINTILE
+    FROM application_bands
+    WHERE ANNUITY_INCOME_RATIO IS NOT NULL
+),
+credit_annuity_quintiles AS (
+    SELECT SK_ID_CURR, NTILE(5) OVER (ORDER BY CREDIT_ANNUITY_RATIO, SK_ID_CURR)::TINYINT AS QUINTILE
+    FROM application_bands
+    WHERE CREDIT_ANNUITY_RATIO IS NOT NULL
+),
+credit_goods_quintiles AS (
+    SELECT SK_ID_CURR, NTILE(5) OVER (ORDER BY CREDIT_GOODS_RATIO, SK_ID_CURR)::TINYINT AS QUINTILE
+    FROM application_bands
+    WHERE CREDIT_GOODS_RATIO IS NOT NULL
 )
 SELECT
     app.SK_ID_CURR,
@@ -92,12 +166,21 @@ SELECT
     COALESCE(dim_ext_source_band.ExtSourceBandKey, -1) AS ExtSourceBandKey,
     COALESCE(dim_delinquency_band.DelinquencyBandKey, -1) AS DelinquencyBandKey,
     COALESCE(dim_prev_refusal_band.PrevRefusalBandKey, -1) AS PrevRefusalBandKey,
+    COALESCE(dim_utilization_band.UtilizationBandKey, -1) AS UtilizationBandKey,
+    COALESCE(dim_employment_band.EmploymentBandKey, -1) AS EmploymentBandKey,
+    COALESCE(dim_payment_ratio_band.PaymentRatioBandKey, -1) AS PaymentRatioBandKey,
     app.AMT_CREDIT,
     app.AMT_ANNUITY,
     app.AMT_INCOME_TOTAL,
     app.AMT_GOODS_PRICE,
-    app.AMT_CREDIT / NULLIF(app.AMT_INCOME_TOTAL, 0) AS CREDIT_INCOME_RATIO,
-    app.AMT_ANNUITY / NULLIF(app.AMT_INCOME_TOTAL, 0) AS ANNUITY_INCOME_RATIO,
+    app.CREDIT_INCOME_RATIO,
+    app.ANNUITY_INCOME_RATIO,
+    app.CREDIT_ANNUITY_RATIO,
+    app.CREDIT_GOODS_RATIO,
+    credit_income_quintiles.QUINTILE AS CREDIT_INCOME_QUINTILE,
+    annuity_income_quintiles.QUINTILE AS ANNUITY_INCOME_QUINTILE,
+    credit_annuity_quintiles.QUINTILE AS CREDIT_ANNUITY_QUINTILE,
+    credit_goods_quintiles.QUINTILE AS CREDIT_GOODS_QUINTILE,
     ext_source.EXT_SOURCE_1,
     ext_source.EXT_SOURCE_2,
     ext_source.EXT_SOURCE_3,
@@ -111,6 +194,19 @@ SELECT
     app.EMPLOYMENT_YEARS AS YEARS_EMPLOYED,
     app.FLAG_MISSING_EXT_SOURCE_1,
     app.FLAG_MISSING_OWN_CAR_AGE,
+    app.CNT_CHILDREN,
+    app.CNT_FAM_MEMBERS,
+    app.DEF_30_CNT_SOCIAL_CIRCLE,
+    app.AMT_REQ_CREDIT_BUREAU_YEAR,
+    app.REG_REGION_NOT_LIVE_REGION,
+    app.REG_REGION_NOT_WORK_REGION,
+    app.LIVE_REGION_NOT_WORK_REGION,
+    app.REG_CITY_NOT_LIVE_CITY,
+    app.REG_CITY_NOT_WORK_CITY,
+    app.LIVE_CITY_NOT_WORK_CITY,
+    app.HOUR_APPR_PROCESS_START,
+    app.WEEKDAY_APPR_PROCESS_START,
+    app.WEEKDAY_ORDER,
     history_bands.FLAG_NO_BUREAU_HISTORY,
     history_bands.FLAG_NO_PREVIOUS_APPLICATION,
     history_bands.FLAG_NO_POS_CASH_HISTORY,
@@ -135,6 +231,14 @@ LEFT JOIN history_bands
     ON app.SK_ID_CURR = history_bands.SK_ID_CURR
 LEFT JOIN source_holdout_ids AS holdout
     ON app.SK_ID_CURR = holdout.SK_ID_CURR
+LEFT JOIN credit_income_quintiles
+    ON app.SK_ID_CURR = credit_income_quintiles.SK_ID_CURR
+LEFT JOIN annuity_income_quintiles
+    ON app.SK_ID_CURR = annuity_income_quintiles.SK_ID_CURR
+LEFT JOIN credit_annuity_quintiles
+    ON app.SK_ID_CURR = credit_annuity_quintiles.SK_ID_CURR
+LEFT JOIN credit_goods_quintiles
+    ON app.SK_ID_CURR = credit_goods_quintiles.SK_ID_CURR
 LEFT JOIN dim_customer
     ON app.SK_ID_CURR = dim_customer.SK_ID_CURR
 LEFT JOIN dim_occupation
@@ -167,4 +271,10 @@ LEFT JOIN dim_delinquency_band
     ON COALESCE(history_bands.DELINQUENCY_BAND, 'Unknown') = dim_delinquency_band.DELINQUENCY_BAND
 LEFT JOIN dim_prev_refusal_band
     ON COALESCE(history_bands.PREV_REFUSAL_BAND, 'Unknown') = dim_prev_refusal_band.PREV_REFUSAL_BAND
+LEFT JOIN dim_utilization_band
+    ON COALESCE(history_bands.UTILIZATION_BAND, 'Unknown') = dim_utilization_band.UTILIZATION_BAND
+LEFT JOIN dim_employment_band
+    ON app.EMPLOYMENT_BAND = dim_employment_band.EMPLOYMENT_BAND
+LEFT JOIN dim_payment_ratio_band
+    ON COALESCE(history_bands.PAYMENT_RATIO_BAND, 'Unknown') = dim_payment_ratio_band.PAYMENT_RATIO_BAND
 ORDER BY app.SK_ID_CURR
