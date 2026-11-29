@@ -45,8 +45,42 @@ PREV_REFUSAL_BANDS: Final = (
     "Refused once",
     "Refused 2+",
 )
+UTILIZATION_BANDS: Final = (
+    "No credit card",
+    "0%",
+    "0-30%",
+    "30-50%",
+    "50-80%",
+    "80-100%",
+    "Over 100%",
+)
+EMPLOYMENT_BANDS: Final = (
+    "Not employed",
+    "<1 year",
+    "1-3 years",
+    "3-5 years",
+    "5-10 years",
+    "10-20 years",
+    "20+ years",
+)
+PAYMENT_RATIO_BANDS: Final = (
+    "No instalment history",
+    "Under 50%",
+    "50-90%",
+    "90-99%",
+    "Paid in full",
+    "Overpaid",
+)
 FIXED_BAND_TABLES: Final = frozenset(
-    {"Dim_AgeBand", "Dim_IncomeBand", "Dim_DelinquencyBand", "Dim_PrevRefusalBand"}
+    {
+        "Dim_AgeBand",
+        "Dim_IncomeBand",
+        "Dim_DelinquencyBand",
+        "Dim_PrevRefusalBand",
+        "Dim_UtilizationBand",
+        "Dim_EmploymentBand",
+        "Dim_PaymentRatioBand",
+    }
 )
 
 EXT_SOURCE_BAND_COUNT: Final = 10
@@ -87,6 +121,19 @@ DIMENSION_SPECS: Final = (
     ),
     DimensionSpec(
         "Dim_PrevRefusalBand", "PrevRefusalBandKey", "PREV_REFUSAL_BAND", 5, PREV_REFUSAL_BANDS
+    ),
+    DimensionSpec(
+        "Dim_UtilizationBand", "UtilizationBandKey", "UTILIZATION_BAND", 8, UTILIZATION_BANDS
+    ),
+    DimensionSpec(
+        "Dim_EmploymentBand", "EmploymentBandKey", "EMPLOYMENT_BAND", 8, EMPLOYMENT_BANDS
+    ),
+    DimensionSpec(
+        "Dim_PaymentRatioBand",
+        "PaymentRatioBandKey",
+        "PAYMENT_RATIO_BAND",
+        7,
+        PAYMENT_RATIO_BANDS,
     ),
 )
 

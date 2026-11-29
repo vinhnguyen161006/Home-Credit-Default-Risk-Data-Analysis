@@ -56,6 +56,18 @@ def make_applications(row_count: int, overrides: dict[str, list[Any]]) -> pl.Dat
         "EMPLOYMENT_YEARS": [5.0] * row_count,
         "FLAG_MISSING_EXT_SOURCE_1": [0] * row_count,
         "FLAG_MISSING_OWN_CAR_AGE": [1] * row_count,
+        "CNT_CHILDREN": [0] * row_count,
+        "CNT_FAM_MEMBERS": [2.0] * row_count,
+        "DEF_30_CNT_SOCIAL_CIRCLE": [0.0] * row_count,
+        "AMT_REQ_CREDIT_BUREAU_YEAR": [0.0] * row_count,
+        "REG_REGION_NOT_LIVE_REGION": [0] * row_count,
+        "REG_REGION_NOT_WORK_REGION": [0] * row_count,
+        "LIVE_REGION_NOT_WORK_REGION": [0] * row_count,
+        "REG_CITY_NOT_LIVE_CITY": [0] * row_count,
+        "REG_CITY_NOT_WORK_CITY": [0] * row_count,
+        "LIVE_CITY_NOT_WORK_CITY": [0] * row_count,
+        "HOUR_APPR_PROCESS_START": [10] * row_count,
+        "WEEKDAY_APPR_PROCESS_START": ["MONDAY"] * row_count,
     }
     columns.update(overrides)
     return pl.DataFrame(columns)
@@ -144,17 +156,20 @@ def write_history_tables(directory: Path) -> dict[str, Path]:
     return write_frames(directory, tables)
 
 
-def write_analysis_tables(directory: Path, is_suspicious: int = 0) -> dict[str, Path]:
+def write_analysis_tables(
+    directory: Path, is_suspicious: int = 0, features: tuple[str, ...] = ("EXT_SOURCE_3",)
+) -> dict[str, Path]:
+    count = len(features)
     tables = {
         "univariate_auc": pl.DataFrame(
             {
-                "CheckType": ["UnivariateAUC"],
-                "Configuration": ["full"],
-                "Feature": ["EXT_SOURCE_3"],
-                "AUC": [0.68],
-                "NullFraction": [0.1],
-                "IsSuspicious": [is_suspicious],
-                "Rank": [1],
+                "CheckType": ["UnivariateAUC"] * count,
+                "Configuration": ["full"] * count,
+                "Feature": list(features),
+                "AUC": [0.68] * count,
+                "NullFraction": [0.1] * count,
+                "IsSuspicious": [is_suspicious] * count,
+                "Rank": list(range(1, count + 1)),
             }
         ),
         "feature_iv": pl.DataFrame(
@@ -202,6 +217,7 @@ def write_sources(
     feature_overrides: dict[str, list[Any]] | None = None,
     holdout_ids: list[int] | None = None,
     suspicious: int = 0,
+    leakage_features: tuple[str, ...] = ("EXT_SOURCE_3",),
 ) -> dict[str, Path]:
     applications = make_applications(row_count, application_overrides or {})
     features = make_features(row_count, feature_overrides or {})
@@ -214,7 +230,7 @@ def write_sources(
         {"application_train": applications, "features": features, "holdout_ids": holdout},
     )
     paths.update(write_history_tables(directory))
-    paths.update(write_analysis_tables(directory, suspicious))
+    paths.update(write_analysis_tables(directory, suspicious, leakage_features))
     return paths
 
 

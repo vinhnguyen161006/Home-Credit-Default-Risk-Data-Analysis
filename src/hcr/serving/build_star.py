@@ -78,10 +78,13 @@ FEATURE_COLUMNS: Final = (
     "INST_PAYMENT_DELAY_DAYS_MAX_MAX",
     "INST_IS_LATE_MEAN_MEAN",
     "CC_UTILIZATION_MEAN_MEAN",
+    "INST_PAYMENT_RATIO_MEAN_MEAN",
 )
 INDEPENDENT_FACT_QUERIES: Final = {
     "Fact_LeakageChecks": (
-        "SELECT CheckType, Configuration, Feature, AUC, NullFraction, IsSuspicious, Rank "
+        "SELECT CheckType, Configuration, Feature, AUC, NullFraction, IsSuspicious, Rank, "
+        "regexp_replace(Feature, '_[0-9]+M$', '') AS MetricFamily, "
+        "TRY_CAST(regexp_extract(Feature, '_([0-9]+)M$', 1) AS INTEGER) AS WindowMonths "
         "FROM source_univariate_auc ORDER BY Rank"
     ),
     "Fact_FeatureIV": (
@@ -109,6 +112,9 @@ DIMENSION_TABLES: Final = (
     "Dim_ExtSourceBand",
     "Dim_DelinquencyBand",
     "Dim_PrevRefusalBand",
+    "Dim_UtilizationBand",
+    "Dim_EmploymentBand",
+    "Dim_PaymentRatioBand",
     "Dim_Threshold",
 )
 FACT_TABLES: Final = (
@@ -134,6 +140,9 @@ DIMENSION_SQL_VIEWS: Final = {
     "Dim_ExtSourceBand": "dim_ext_source_band",
     "Dim_DelinquencyBand": "dim_delinquency_band",
     "Dim_PrevRefusalBand": "dim_prev_refusal_band",
+    "Dim_UtilizationBand": "dim_utilization_band",
+    "Dim_EmploymentBand": "dim_employment_band",
+    "Dim_PaymentRatioBand": "dim_payment_ratio_band",
     "Dim_Threshold": "dim_threshold",
 }
 EXPECTED_APPLICATION_ROWS: Final = 307511
