@@ -20,7 +20,15 @@ import numpy as np
 import numpy.typing as npt
 import polars as pl
 
-from hcr.config import DashboardConfig, load_dashboard_config
+from hcr.config import (
+    APPLICATION_TABLE,
+    FEATURE_CONFIGURATION,
+    FEATURE_VERSION,
+    ID_COLUMN,
+    LABEL_COLUMN,
+    DashboardConfig,
+    load_dashboard_config,
+)
 from hcr.modeling.baselines import exclude_holdout
 from hcr.paths import (
     ensure_parent,
@@ -33,11 +41,6 @@ from hcr.split.make_holdout import load_holdout_ids
 
 logger = logging.getLogger(__name__)
 
-ID_COLUMN: Final = "SK_ID_CURR"
-LABEL_COLUMN: Final = "TARGET"
-APPLICATION_TABLE: Final = "application_train"
-FEATURE_VERSION: Final = "v1"
-FEATURE_CONFIGURATION: Final = "full"
 MISSING_BIN_LABEL: Final = "Missing"
 SUSPICIOUS_IV: Final = 0.5
 OUTPUT_COLUMNS: Final = (

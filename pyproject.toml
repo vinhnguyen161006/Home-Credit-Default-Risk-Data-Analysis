@@ -18,9 +18,7 @@ dependencies = [
     "pyyaml==6.0.2",
     "python-dotenv==1.0.1",
     "pyodbc==5.2.0",
-    "sqlalchemy==2.0.36",
     "matplotlib==3.9.3",
-    "typer==0.15.1",
 ]
 
 [dependency-groups]

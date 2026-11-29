@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Final
 
 import pyarrow.parquet as pq
 
+from hcr.sql_quoting import quote_identifier
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -97,7 +99,7 @@ def find_duplicate_keys(
     The sample usually shows the cause: the same id repeated once per row hints
     at a file concatenated twice.
     """
-    key_list = ", ".join(_quote_identifier(column) for column in key)
+    key_list = ", ".join(quote_identifier(column) for column in key)
     repeated_keys = (
         f"SELECT {key_list} FROM read_parquet($path) "
         f"GROUP BY {key_list} HAVING COUNT(*) > 1 ORDER BY {key_list}"
@@ -114,7 +116,7 @@ def count_target_values(
     target_column: str,
 ) -> TargetCounts:
     """Count positive, invalid and total labels in one scan."""
-    target = _quote_identifier(target_column)
+    target = quote_identifier(target_column)
     valid_values = ", ".join(str(value) for value in VALID_TARGET_VALUES)
     query = (
         f"SELECT COUNT(*) FILTER (WHERE {target} = {POSITIVE_TARGET_VALUE}), "
@@ -157,11 +159,6 @@ def measure_coverage(
         "train_customers_total": customers_total,
         "train_customers_with_bureau_history": customers_with_bureau,
     }
-
-
-def _quote_identifier(name: str) -> str:
-    escaped = name.replace('"', '""')
-    return f'"{escaped}"'
 
 
 def _fetch_counts(

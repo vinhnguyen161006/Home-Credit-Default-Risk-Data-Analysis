@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-EXPECTED_CUSTOMER_ROWS: Final = 307511
 MAX_ABSOLUTE_CORRELATION: Final = 0.98
 
 
@@ -58,7 +57,7 @@ def gate_row_count(frame: pl.DataFrame) -> GateResult:
     per-customer metric computed afterwards would be wrong.
 
     TODO:
-        - Compare against EXPECTED_CUSTOMER_ROWS and assert SK_ID_CURR is unique.
+        - Compare against EXPECTED_APPLICATION_ROWS and assert SK_ID_CURR is unique.
         - Report the delta, and when rows are duplicated name a few repeated ids:
           they usually identify the responsible join.
     """

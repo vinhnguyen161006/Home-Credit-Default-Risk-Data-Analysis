@@ -20,7 +20,7 @@ import polars.selectors as cs
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import cross_val_predict
 
-from hcr.config import load_model_config
+from hcr.config import FEATURE_CONFIGURATION, FEATURE_VERSION, ID_COLUMN, load_model_config
 from hcr.evaluation.confidence import AucInterval, auc_interval
 from hcr.modeling.baselines import exclude_holdout
 from hcr.modeling.pipeline import build_logistic_pipeline, categorical_columns, numeric_columns
@@ -36,12 +36,9 @@ from hcr.split.make_holdout import load_holdout_ids
 
 logger = logging.getLogger(__name__)
 
-ID_COLUMN: Final = "SK_ID_CURR"
 GENDER_COLUMN: Final = "CODE_GENDER"
 FEMALE_CODE: Final = "F"
 MALE_CODE: Final = "M"
-FEATURE_VERSION: Final = "v1"
-FEATURE_CONFIGURATION: Final = "full"
 PROXY_ATTRIBUTE: Final = "GenderProxy"
 PROXY_GROUP: Final = "All"
 PROXY_DATASET: Final = "TrainCV"

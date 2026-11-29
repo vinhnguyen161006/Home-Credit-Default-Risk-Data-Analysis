@@ -32,14 +32,20 @@ import polars as pl
 from sklearn.base import clone
 from sklearn.model_selection import cross_val_predict
 
-from hcr.config import load_model_config, mlflow_experiment_name, mlflow_tracking_uri
+from hcr.config import (
+    APPLICATION_TABLE,
+    EXPECTED_APPLICATION_ROWS,
+    ID_COLUMN,
+    LABEL_COLUMN,
+    load_model_config,
+    mlflow_experiment_name,
+    mlflow_tracking_uri,
+)
 from hcr.evaluation.confidence import AucInterval, auc_interval, format_auc_with_interval
 from hcr.evaluation.metrics import ACCURACY_OF_ALL_ZEROS, MetricSet, compute_metrics
 from hcr.features.build import compute_application_ratios
 from hcr.modeling.pipeline import (
     ESTIMATOR_STEP,
-    ID_COLUMN,
-    LABEL_COLUMN,
     PREPROCESS_STEP,
     build_logistic_pipeline,
     categorical_columns,
@@ -49,7 +55,6 @@ from hcr.modeling.train import stratified_folds
 from hcr.paths import holdout_ids_path, silver_path
 from hcr.split.make_holdout import (
     EXPECTED_HOLDOUT_ROWS,
-    EXPECTED_TOTAL_APPLICATIONS,
     load_holdout_ids,
 )
 
@@ -70,7 +75,6 @@ APPLICATION_AND_RATIOS_STEP: Final = 2
 
 RANDOM_GUESS_AUC: Final = 0.5
 AUC_EQUALITY_TOLERANCE: Final = 1e-12
-APPLICATION_TABLE: Final = "application_train"
 
 TAG_SEQUENCE_STEP: Final = "sequence_step"
 TAG_BASELINE_NAME: Final = "baseline_name"
@@ -419,7 +423,7 @@ def _assert_random_guess(fold_metrics: list[MetricSet]) -> None:
 
 
 def _assert_training_row_count(training: pl.DataFrame) -> None:
-    expected = EXPECTED_TOTAL_APPLICATIONS - EXPECTED_HOLDOUT_ROWS
+    expected = EXPECTED_APPLICATION_ROWS - EXPECTED_HOLDOUT_ROWS
     if training.height != expected:
         raise ValueError(f"Training split has {training.height} rows, expected {expected}")
 

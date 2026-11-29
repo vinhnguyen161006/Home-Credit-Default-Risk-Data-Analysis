@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
+from hcr.config.constants import FIRST_STAGE
 from hcr.config.models import BaselineConfig, OutlierFlag, TableContract
 from hcr.config.values import (
     ConfigError,
@@ -28,7 +29,6 @@ from hcr.config.values import (
 EMPLOYMENT_SENTINEL_VALUE: Final = 365243
 HISTORY_SENTINEL_PLACEHOLDER: Final = "{column}"
 FEATURE_PREFIXES: Final = frozenset({"APP", "BURO", "BB", "PREV", "POS", "INST", "CC"})
-FIRST_STAGE: Final = 1
 AGGREGATION_FUNCTIONS: Final = frozenset({"count", "sum", "mean", "max", "min", "std"})
 SYNTHETIC_OVERSAMPLING_FORBIDDEN: Final = "forbidden"
 MIN_CV_SPLITS: Final = 2
