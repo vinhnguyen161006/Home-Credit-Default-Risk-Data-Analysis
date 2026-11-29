@@ -21,7 +21,7 @@ import polars.selectors as cs
 
 from hcr.config import load_silver_rules
 from hcr.paths import bronze_path, ensure_parent, silver_path
-from hcr.silver.row_flags import ROW_FLAGS_BY_TABLE
+from hcr.silver.row_flags import FLAG_DTYPE, ROW_FLAGS_BY_TABLE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -44,7 +44,6 @@ HISTORY_TABLES: Final = (
 BUREAU_DPD_STATUSES: Final = ("1", "2", "3", "4", "5")
 BUREAU_CLOSED_STATUS: Final = "C"
 MONTHS_COLUMN: Final = "MONTHS_BALANCE"
-FLAG_DTYPE: Final = pl.Int8
 
 
 def null_missing_value_codes(frame: FrameT, codes: tuple[str, ...]) -> FrameT:

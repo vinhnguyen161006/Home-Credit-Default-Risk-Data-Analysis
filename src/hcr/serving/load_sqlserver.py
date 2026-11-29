@@ -13,14 +13,14 @@ import duckdb
 import polars as pl
 import pyodbc
 
-from hcr.config import mssql_connection_string, mssql_database_name
+from hcr.config import EXPECTED_APPLICATION_ROWS, mssql_connection_string, mssql_database_name
 from hcr.paths import mart_dir
 from hcr.serving.build_star import (
     DIMENSION_TABLES,
-    EXPECTED_APPLICATION_ROWS,
     FACT_TABLES,
     MART_TABLES,
 )
+from hcr.sql_quoting import quote_identifier, quote_literal
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,21 @@ STAGING_PREFIX: Final = "stg_"
 BATCH_SIZE: Final = 10000
 NVARCHAR_SAFETY_MARGIN: Final = 1.2
 MAX_INDEXED_STRING_LENGTH: Final = 850
+SQL_SERVER_TYPES: Final = {
+    "BOOLEAN": "BIT",
+    "TINYINT": "TINYINT",
+    "UTINYINT": "TINYINT",
+    "SMALLINT": "SMALLINT",
+    "USMALLINT": "SMALLINT",
+    "INTEGER": "INT",
+    "UINTEGER": "INT",
+    "BIGINT": "BIGINT",
+    "UBIGINT": "BIGINT",
+    "HUGEINT": "BIGINT",
+    "FLOAT": "REAL",
+    "DOUBLE": "FLOAT(53)",
+    "DATE": "DATE",
+}
 PRIMARY_KEYS: Final[dict[str, tuple[str, ...]]] = {
     "Dim_Customer": ("CustomerKey",),
     "Dim_Occupation": ("OccupationKey",),
@@ -112,22 +127,14 @@ def infer_string_column_length(values: pl.Series) -> int:
     return max(1, math.ceil(maximum * NVARCHAR_SAFETY_MARGIN))
 
 
-def _quote_identifier(identifier: str) -> str:
+def _quote_sql_server_identifier(identifier: str) -> str:
     return "[" + identifier.replace("]", "]]") + "]"
-
-
-def _quote_duckdb_identifier(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
-
-
-def _sql_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
 
 
 def _parquet_schema(path: Path) -> list[tuple[str, str]]:
     connection = duckdb.connect()
     try:
-        escaped_path = _sql_literal(str(path))
+        escaped_path = quote_literal(str(path))
         rows = connection.execute(f"DESCRIBE SELECT * FROM read_parquet({escaped_path})").fetchall()
     finally:
         connection.close()
@@ -137,8 +144,8 @@ def _parquet_schema(path: Path) -> list[tuple[str, str]]:
 def _observed_string_length(path: Path, column: str) -> int:
     connection = duckdb.connect()
     try:
-        escaped_path = _sql_literal(str(path))
-        escaped_column = _quote_duckdb_identifier(column)
+        escaped_path = quote_literal(str(path))
+        escaped_column = quote_identifier(column)
         row = connection.execute(
             f"SELECT MAX(LENGTH({escaped_column})) FROM read_parquet({escaped_path})"
         ).fetchone()
@@ -158,24 +165,11 @@ def _observed_string_length(path: Path, column: str) -> int:
 def _sql_server_type(path: Path, column: str, duckdb_type: str) -> str:
     normalized_type = duckdb_type.upper()
     if normalized_type.startswith(("VARCHAR", "STRING", "TEXT")):
-        length = _observed_string_length(path, column)
-        return f"NVARCHAR({length})"
-    if normalized_type == "BOOLEAN":
-        return "BIT"
-    if normalized_type in {"TINYINT", "UTINYINT"}:
-        return "TINYINT"
-    if normalized_type in {"SMALLINT", "USMALLINT"}:
-        return "SMALLINT"
-    if normalized_type in {"INTEGER", "UINTEGER"}:
-        return "INT"
-    if normalized_type in {"BIGINT", "UBIGINT", "HUGEINT"}:
-        return "BIGINT"
-    if normalized_type == "FLOAT":
-        return "REAL"
-    if normalized_type in {"DOUBLE", "DECIMAL"} or normalized_type.startswith("DECIMAL("):
-        return "FLOAT(53)" if normalized_type == "DOUBLE" else duckdb_type
-    if normalized_type == "DATE":
-        return "DATE"
+        return f"NVARCHAR({_observed_string_length(path, column)})"
+    if normalized_type in SQL_SERVER_TYPES:
+        return SQL_SERVER_TYPES[normalized_type]
+    if normalized_type == "DECIMAL" or normalized_type.startswith("DECIMAL("):
+        return duckdb_type
     if normalized_type.startswith("TIMESTAMP"):
         return "DATETIME2"
     raise TypeError(f"Unsupported Parquet type for SQL Server: {column} {duckdb_type}")
@@ -194,23 +188,24 @@ def create_staging_tables(connection: pyodbc.Connection, schemas: dict[str, Path
         if not path.is_file():
             raise FileNotFoundError(f"Mart Parquet for {table} does not exist: {path}")
         definitions = [
-            f"{_quote_identifier(name)} {_sql_server_type(path, name, dtype)} "
+            f"{_quote_sql_server_identifier(name)} {_sql_server_type(path, name, dtype)} "
             f"{'NOT NULL' if (table, name) in NON_NULL_COLUMNS else 'NULL'}"
             for name, dtype in _parquet_schema(path)
         ]
         staging_table = STAGING_PREFIX + table
-        cursor.execute(f"DROP TABLE IF EXISTS dbo.{_quote_identifier(staging_table)}")
+        cursor.execute(f"DROP TABLE IF EXISTS dbo.{_quote_sql_server_identifier(staging_table)}")
         cursor.execute(
-            f"CREATE TABLE dbo.{_quote_identifier(staging_table)} " f"({', '.join(definitions)})"
+            f"CREATE TABLE dbo.{_quote_sql_server_identifier(staging_table)} "
+            f"({', '.join(definitions)})"
         )
     connection.commit()
 
 
 def _insert_statement(table: str, columns: list[str]) -> str:
-    quoted_columns = ", ".join(_quote_identifier(column) for column in columns)
+    quoted_columns = ", ".join(_quote_sql_server_identifier(column) for column in columns)
     placeholders = ", ".join("?" for _ in columns)
     return (
-        f"INSERT INTO dbo.{_quote_identifier(STAGING_PREFIX + table)} "
+        f"INSERT INTO dbo.{_quote_sql_server_identifier(STAGING_PREFIX + table)} "
         f"({quoted_columns}) VALUES ({placeholders})"
     )
 
@@ -224,7 +219,7 @@ def bulk_insert(connection: pyodbc.Connection, table: str, path: Path) -> int:
     cursor.fast_executemany = True
     inserted_rows = 0
     try:
-        result = read_connection.execute(f"SELECT * FROM read_parquet({_sql_literal(str(path))})")
+        result = read_connection.execute(f"SELECT * FROM read_parquet({quote_literal(str(path))})")
         while rows := result.fetchmany(BATCH_SIZE):
             cursor.executemany(statement, rows)
             connection.commit()
@@ -239,7 +234,7 @@ def bulk_insert(connection: pyodbc.Connection, table: str, path: Path) -> int:
 
 def _drop_targets(cursor: pyodbc.Cursor) -> None:
     for table in (*FACT_TABLES, *reversed(DIMENSION_TABLES)):
-        cursor.execute(f"DROP TABLE IF EXISTS dbo.{_quote_identifier(table)}")
+        cursor.execute(f"DROP TABLE IF EXISTS dbo.{_quote_sql_server_identifier(table)}")
 
 
 def _rename_staging_tables(cursor: pyodbc.Cursor, tables: tuple[str, ...]) -> None:
@@ -256,20 +251,20 @@ def create_constraints(connection: pyodbc.Connection) -> int:
     cursor = connection.cursor()
     created = 0
     for table, columns in PRIMARY_KEYS.items():
-        constraint = _quote_identifier(f"PK_{table}")
-        key_list = ", ".join(_quote_identifier(column) for column in columns)
+        constraint = _quote_sql_server_identifier(f"PK_{table}")
+        key_list = ", ".join(_quote_sql_server_identifier(column) for column in columns)
         cursor.execute(
-            f"ALTER TABLE dbo.{_quote_identifier(table)} "
+            f"ALTER TABLE dbo.{_quote_sql_server_identifier(table)} "
             f"ADD CONSTRAINT {constraint} PRIMARY KEY ({key_list})"
         )
         created += 1
     for table, column, dimension, dimension_key in FOREIGN_KEYS:
-        constraint = _quote_identifier(f"FK_{table}_{dimension}_{column}")
+        constraint = _quote_sql_server_identifier(f"FK_{table}_{dimension}_{column}")
         cursor.execute(
-            f"ALTER TABLE dbo.{_quote_identifier(table)} "
-            f"ADD CONSTRAINT {constraint} FOREIGN KEY ({_quote_identifier(column)}) "
-            f"REFERENCES dbo.{_quote_identifier(dimension)} "
-            f"({_quote_identifier(dimension_key)})"
+            f"ALTER TABLE dbo.{_quote_sql_server_identifier(table)} "
+            f"ADD CONSTRAINT {constraint} FOREIGN KEY ({_quote_sql_server_identifier(column)}) "
+            f"REFERENCES dbo.{_quote_sql_server_identifier(dimension)} "
+            f"({_quote_sql_server_identifier(dimension_key)})"
         )
         created += 1
     cursor.execute(
@@ -285,12 +280,12 @@ def gate_referential_integrity(connection: pyodbc.Connection) -> int:
     total_orphans = 0
     for table, column, dimension, dimension_key in FOREIGN_KEYS:
         cursor.execute(
-            f"SELECT COUNT(*), MIN(fact.{_quote_identifier(column)}) "
-            f"FROM dbo.{_quote_identifier(table)} AS fact "
-            f"LEFT JOIN dbo.{_quote_identifier(dimension)} AS dimension "
-            f"ON fact.{_quote_identifier(column)} = "
-            f"dimension.{_quote_identifier(dimension_key)} "
-            f"WHERE dimension.{_quote_identifier(dimension_key)} IS NULL"
+            f"SELECT COUNT(*), MIN(fact.{_quote_sql_server_identifier(column)}) "
+            f"FROM dbo.{_quote_sql_server_identifier(table)} AS fact "
+            f"LEFT JOIN dbo.{_quote_sql_server_identifier(dimension)} AS dimension "
+            f"ON fact.{_quote_sql_server_identifier(column)} = "
+            f"dimension.{_quote_sql_server_identifier(dimension_key)} "
+            f"WHERE dimension.{_quote_sql_server_identifier(dimension_key)} IS NULL"
         )
         count, sample_value = cursor.fetchone()
         if count:

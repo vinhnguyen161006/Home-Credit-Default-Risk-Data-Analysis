@@ -29,7 +29,13 @@ import numpy as np
 import polars as pl
 from sklearn.model_selection import train_test_split
 
-from hcr.config import load_model_config
+from hcr.config import (
+    APPLICATION_TABLE,
+    EXPECTED_APPLICATION_ROWS,
+    ID_COLUMN,
+    LABEL_COLUMN,
+    load_model_config,
+)
 from hcr.paths import ensure_parent, holdout_ids_path, silver_path
 
 if TYPE_CHECKING:
@@ -37,11 +43,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-APPLICATION_TABLE: Final = "application_train"
-IDENTIFIER_COLUMN: Final = "SK_ID_CURR"
-LABEL_COLUMN: Final = "TARGET"
 VALID_LABELS: Final = (0, 1)
-EXPECTED_TOTAL_APPLICATIONS: Final = 307511
 EXPECTED_HOLDOUT_ROWS: Final = 61502
 PERCENT: Final = 100
 PREVIEW_COUNT: Final = 5
@@ -211,7 +213,7 @@ def write_holdout_ids(holdout_ids: pl.Series, destination: Path, force: bool = F
     Raises:
         FileExistsError: If a different split already exists and force is False.
     """
-    frame = pl.DataFrame({IDENTIFIER_COLUMN: holdout_ids})
+    frame = pl.DataFrame({ID_COLUMN: holdout_ids})
     if destination.exists():
         if pl.read_parquet(destination).equals(frame):
             return destination
@@ -285,8 +287,8 @@ def read_holdout_labels(
     if force and not reason:
         raise HoldoutReadError("force=True requires a reason")
 
-    labels = applications.filter(pl.col(IDENTIFIER_COLUMN).is_in(holdout_ids)).select(
-        IDENTIFIER_COLUMN, LABEL_COLUMN
+    labels = applications.filter(pl.col(ID_COLUMN).is_in(holdout_ids)).select(
+        ID_COLUMN, LABEL_COLUMN
     )
     append_usage_record(
         usage_path,
@@ -311,7 +313,7 @@ def load_holdout_ids(source: Path) -> pl.Series:
     """
     if not source.is_file():
         raise FileNotFoundError(f"{source} is missing; run `make split` (step 4) first")
-    return pl.read_parquet(source).get_column(IDENTIFIER_COLUMN)
+    return pl.read_parquet(source).get_column(ID_COLUMN)
 
 
 def run() -> SplitReport:
@@ -328,14 +330,14 @@ def run() -> SplitReport:
     """
     config = load_model_config()
     applications = pl.read_parquet(
-        silver_path(APPLICATION_TABLE), columns=[IDENTIFIER_COLUMN, LABEL_COLUMN]
+        silver_path(APPLICATION_TABLE), columns=[ID_COLUMN, LABEL_COLUMN]
     )
-    if len(applications) != EXPECTED_TOTAL_APPLICATIONS:
+    if len(applications) != EXPECTED_APPLICATION_ROWS:
         raise SplitViolationError(
-            f"{len(applications)} applications, expected {EXPECTED_TOTAL_APPLICATIONS}"
+            f"{len(applications)} applications, expected {EXPECTED_APPLICATION_ROWS}"
         )
 
-    identifiers = applications.get_column(IDENTIFIER_COLUMN)
+    identifiers = applications.get_column(ID_COLUMN)
     labels = applications.get_column(LABEL_COLUMN)
     train_ids, holdout_ids = stratified_split(
         identifiers, labels, config.holdout_fraction, config.random_seed
@@ -343,8 +345,8 @@ def run() -> SplitReport:
     assert_disjoint(train_ids, holdout_ids)
     assert_covers_all(train_ids, holdout_ids, identifiers)
 
-    train_labels = applications.filter(pl.col(IDENTIFIER_COLUMN).is_in(train_ids))[LABEL_COLUMN]
-    holdout_labels = applications.filter(pl.col(IDENTIFIER_COLUMN).is_in(holdout_ids))[LABEL_COLUMN]
+    train_labels = applications.filter(pl.col(ID_COLUMN).is_in(train_ids))[LABEL_COLUMN]
+    holdout_labels = applications.filter(pl.col(ID_COLUMN).is_in(holdout_ids))[LABEL_COLUMN]
     difference = assert_rate_parity(train_labels, holdout_labels, config.target_rate_tolerance_pp)
 
     write_holdout_ids(holdout_ids, holdout_ids_path())

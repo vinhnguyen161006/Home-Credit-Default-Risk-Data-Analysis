@@ -170,6 +170,7 @@ Cột TRẠNG THÁI: **thật** = có code chạy được. **chỗ trống** = 
 | FILE | TRẠNG THÁI | NỘI DUNG |
 | --- | --- | --- |
 | `paths.py` | thật | Nơi **duy nhất** biết dữ liệu mỗi tầng nằm ở đâu: `raw_path`, `bronze_path`, `ensure_parent`, `project_root`, `data_dir`, `configs_dir`… Không file nào khác tự ghép đường dẫn. |
+| `sql_quoting.py` | thật | `quote_literal`, `quote_identifier`: nơi duy nhất escape đường dẫn và tên cột khi phải ghép thẳng vào câu SQL DuckDB (`COPY`, `read_parquet`, `DESCRIBE`). |
 | `__init__.py` | thật | Đánh dấu package. |
 
 Điểm đáng chú ý: import `paths.py` không tạo thư mục nào. Thư mục chỉ được tạo khi có bước ghi file (`ensure_parent`). Docstring ghi rõ ranh giới các tầng là **ranh giới hợp đồng**: bước nào đọc tầng nào, ghi tầng nào.
@@ -181,6 +182,7 @@ Cột TRẠNG THÁI: **thật** = có code chạy được. **chỗ trống** = 
 | `models.py` | thật | 6 dataclass bất biến (`frozen=True`): `TableContract`, `DataContract`, `SilverRules`, `FeatureSpec`, `ModelConfig`, `CostConfig`. Đây là bản đã định kiểu của các file YAML. |
 | `loaders.py` | thật | Các hàm `load_data_contract`, `load_silver_rules`, `load_feature_spec`… đọc YAML và dựng ra dataclass ở trên. |
 | `rules.py` | thật | Kiểm luật nghiệp vụ ngoài việc đủ khóa. Ví dụ tỷ lệ holdout phải nằm trong khoảng (0, 1), tỷ lệ chi phí cũng vậy. |
+| `constants.py` | thật | Tên dùng chung giữa nhiều bước: `APPLICATION_TABLE`, `ID_COLUMN`, `LABEL_COLUMN`, `FLAGS_TABLE`, `EXPECTED_APPLICATION_ROWS`, `FEATURE_VERSION`, `FEATURE_CONFIGURATION`, `FIRST_STAGE`. Bước ghi và bước đọc không thể lệch tên nhau. |
 | `values.py` | thật | Hàm nhỏ: `load_yaml`, `require_keys`, `strip_annotations` (bỏ các khóa giải thích `note`/`rationale`/`meta` trước khi dựng dataclass). |
 | `environment.py` | thật | Đọc chuỗi kết nối SQL Server và địa chỉ MLflow **chỉ từ biến môi trường**. Không có giá trị mặc định nào được viết cứng. |
 

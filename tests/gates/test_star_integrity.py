@@ -18,13 +18,12 @@ import polars as pl
 import pyodbc
 import pytest
 
-from hcr.config import ConfigError, mssql_connection_string
+from hcr.config import EXPECTED_APPLICATION_ROWS, ConfigError, mssql_connection_string
 from hcr.paths import mart_dir
 from hcr.serving import load_sqlserver
 from hcr.serving.build_star import DIMENSION_TABLES, MART_TABLES
 from hcr.serving.dimensions import DIMENSION_SPECS, FIXED_BAND_TABLES
 from hcr.serving.load_sqlserver import (
-    EXPECTED_APPLICATION_ROWS,
     FOREIGN_KEYS,
     PRIMARY_KEYS,
     LoadError,

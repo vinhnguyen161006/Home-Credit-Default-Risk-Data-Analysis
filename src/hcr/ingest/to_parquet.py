@@ -13,22 +13,11 @@ import duckdb
 
 from hcr.config import load_data_contract
 from hcr.paths import bronze_path, ensure_parent, raw_path
+from hcr.sql_quoting import quote_literal
 
 logger = logging.getLogger(__name__)
 
 TYPE_CANDIDATES: Final = "['BIGINT', 'DOUBLE', 'VARCHAR']"
-
-
-def sql_path(path: Path) -> str:
-    """Return a safely quoted SQL string for a filesystem path.
-
-    Args:
-        path: File path to quote.
-
-    Returns:
-        Quoted SQL string with embedded apostrophes escaped.
-    """
-    return "'" + path.as_posix().replace("'", "''") + "'"
 
 
 def convert_table(source: Path, destination: Path) -> None:
@@ -51,7 +40,7 @@ def convert_table(source: Path, destination: Path) -> None:
                 CREATE TEMP VIEW current_csv AS
                 SELECT *
                 FROM read_csv_auto(
-                    {sql_path(source)},
+                    {quote_literal(source.as_posix())},
                     header = true,
                     sample_size = -1,
                     auto_type_candidates = {TYPE_CANDIDATES}
@@ -59,7 +48,7 @@ def convert_table(source: Path, destination: Path) -> None:
             """)
 
             connection.execute(f"""
-                COPY current_csv TO {sql_path(temporary)}
+                COPY current_csv TO {quote_literal(temporary.as_posix())}
                 (FORMAT PARQUET, COMPRESSION ZSTD)
             """)
 
@@ -67,7 +56,7 @@ def convert_table(source: Path, destination: Path) -> None:
 
             parquet_result = connection.execute(f"""
                 SELECT COUNT(*)
-                FROM read_parquet({sql_path(temporary)})
+                FROM read_parquet({quote_literal(temporary.as_posix())})
             """).fetchone()
 
             if csv_result is None or parquet_result is None:

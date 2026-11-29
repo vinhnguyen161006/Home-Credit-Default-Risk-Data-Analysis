@@ -9,7 +9,15 @@ from typing import Final
 
 import duckdb
 
-from hcr.config import DashboardConfig, load_dashboard_config
+from hcr.config import (
+    APPLICATION_TABLE,
+    EXPECTED_APPLICATION_ROWS,
+    FEATURE_CONFIGURATION,
+    FEATURE_VERSION,
+    ID_COLUMN,
+    DashboardConfig,
+    load_dashboard_config,
+)
 from hcr.paths import (
     feature_iv_path,
     features_path,
@@ -20,16 +28,14 @@ from hcr.paths import (
     silver_path,
     univariate_auc_path,
 )
-from hcr.serving.dimensions import build_application_dimensions
+from hcr.serving.dimensions import UNKNOWN_KEY, build_application_dimensions
+from hcr.sql_quoting import quote_literal
 
 logger = logging.getLogger(__name__)
 
-APPLICATION_TABLE: Final = "application_train"
 HOLDOUT_SOURCE: Final = "holdout_ids"
 FEATURES_SOURCE: Final = "features"
 ANALYSIS_SOURCES: Final = ("univariate_auc", "feature_iv", "gender_proxy")
-FEATURE_VERSION: Final = "v1"
-FEATURE_CONFIGURATION: Final = "full"
 SILVER_SOURCES: Final = (
     APPLICATION_TABLE,
     "bureau",
@@ -145,12 +151,35 @@ DIMENSION_SQL_VIEWS: Final = {
     "Dim_PaymentRatioBand": "dim_payment_ratio_band",
     "Dim_Threshold": "dim_threshold",
 }
-EXPECTED_APPLICATION_ROWS: Final = 307511
-UNKNOWN_KEY: Final = -1
-
-
-def _sql_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+APPLICATION_KEY_COUNT_SQL: Final = "SELECT COUNT(*) FROM source_application"
+BUREAU_LOAN_KEY_COUNT_SQL: Final = """
+    SELECT COUNT(*) FROM (
+        SELECT SK_ID_BUREAU FROM source_bureau
+        UNION
+        SELECT SK_ID_BUREAU FROM source_bureau_balance
+    )
+"""
+PREVIOUS_APPLICATION_KEY_COUNT_SQL: Final = """
+    SELECT COUNT(*) FROM (
+        SELECT SK_ID_PREV FROM source_previous_application
+        UNION
+        SELECT SK_ID_PREV FROM source_pos_cash
+        UNION
+        SELECT SK_ID_PREV FROM source_installments
+        UNION
+        SELECT SK_ID_PREV FROM source_credit_card
+    )
+"""
+GRAIN_FACTS: Final = (
+    ("Fact_Application", "application_fact.sql", ID_COLUMN, APPLICATION_KEY_COUNT_SQL),
+    ("Fact_BureauLoan", "bureau_loan_fact.sql", "SK_ID_BUREAU", BUREAU_LOAN_KEY_COUNT_SQL),
+    (
+        "Fact_PreviousApplication",
+        "previous_application_fact.sql",
+        "SK_ID_PREV",
+        PREVIOUS_APPLICATION_KEY_COUNT_SQL,
+    ),
+)
 
 
 def _register_source_views(
@@ -167,7 +196,7 @@ def _register_source_views(
             raise FileNotFoundError(f"Source Parquet for {table} does not exist: {path}")
         source_view = SOURCE_VIEWS[table]
         connection.execute(
-            f"CREATE VIEW {source_view} AS SELECT * FROM read_parquet({_sql_literal(str(path))})"
+            f"CREATE VIEW {source_view} AS SELECT * FROM read_parquet({quote_literal(str(path))})"
         )
 
 
@@ -213,7 +242,7 @@ def _validate_holdout_coverage(connection: duckdb.DuckDBPyConnection) -> None:
 
 def _validate_no_suspicious_leakage(connection: duckdb.DuckDBPyConnection, path: Path) -> None:
     suspicious = connection.execute(
-        f"SELECT Feature FROM read_parquet({_sql_literal(str(path))}) "
+        f"SELECT Feature FROM read_parquet({quote_literal(str(path))}) "
         "WHERE IsSuspicious = 1 LIMIT 1"
     ).fetchone()
     if suspicious is not None:
@@ -265,7 +294,7 @@ def _copy_query(connection: duckdb.DuckDBPyConnection, query: str, destination: 
     destination.parent.mkdir(parents=True, exist_ok=True)
     sql = query.strip().removesuffix(";")
     connection.execute(
-        f"COPY ({sql}) TO {_sql_literal(str(destination))} " "(FORMAT PARQUET, COMPRESSION ZSTD)"
+        f"COPY ({sql}) TO {quote_literal(str(destination))} " "(FORMAT PARQUET, COMPRESSION ZSTD)"
     )
 
 
@@ -278,7 +307,7 @@ def _read_sql(filename: str) -> str:
 
 def _register_customer_dimension(connection: duckdb.DuckDBPyConnection, path: Path) -> None:
     connection.execute(
-        f"CREATE VIEW dim_customer AS SELECT * FROM read_parquet({_sql_literal(str(path))})"
+        f"CREATE VIEW dim_customer AS SELECT * FROM read_parquet({quote_literal(str(path))})"
     )
 
 
@@ -303,7 +332,7 @@ def _write_customer_dimension(connection: duckdb.DuckDBPyConnection, path: Path)
 
 def _count_rows(connection: duckdb.DuckDBPyConnection, path: Path) -> int:
     count = connection.execute(
-        f"SELECT COUNT(*) FROM read_parquet({_sql_literal(str(path))})"
+        f"SELECT COUNT(*) FROM read_parquet({quote_literal(str(path))})"
     ).fetchone()
     if count is None:
         raise ValueError(f"Could not count rows in {path}")
@@ -328,13 +357,13 @@ def _validate_fact_file(
     if row_count != expected_rows:
         raise ValueError(f"{table} has {row_count} rows; expected {expected_rows}")
     duplicate = connection.execute(
-        f'SELECT "{key_column}" FROM read_parquet({_sql_literal(str(path))}) '
+        f'SELECT "{key_column}" FROM read_parquet({quote_literal(str(path))}) '
         f'GROUP BY "{key_column}" HAVING COUNT(*) > 1 LIMIT 1'
     ).fetchone()
     if duplicate is not None:
         raise ValueError(f"{table} repeats {key_column} value {duplicate[0]}")
     null_key = connection.execute(
-        f"SELECT COUNT(*) FROM read_parquet({_sql_literal(str(path))}) "
+        f"SELECT COUNT(*) FROM read_parquet({quote_literal(str(path))}) "
         f'WHERE "{key_column}" IS NULL'
     ).fetchone()
     if null_key is None or null_key[0]:
@@ -344,7 +373,7 @@ def _validate_fact_file(
 
 def _validate_customer_unknown_member(connection: duckdb.DuckDBPyConnection, path: Path) -> None:
     unknown_rows = connection.execute(
-        f"SELECT COUNT(*) FROM read_parquet({_sql_literal(str(path))}) "
+        f"SELECT COUNT(*) FROM read_parquet({quote_literal(str(path))}) "
         f"WHERE CustomerKey = {UNKNOWN_KEY}"
     ).fetchone()
     if unknown_rows is None or unknown_rows[0] != 1:
@@ -354,6 +383,29 @@ def _validate_customer_unknown_member(connection: duckdb.DuckDBPyConnection, pat
 def _publish_files(temporary_dir: Path, output_dir: Path) -> None:
     for table in MART_TABLES:
         (temporary_dir / f"{table}.parquet").replace(output_dir / f"{table}.parquet")
+
+
+def _validate_grain_facts(
+    connection: duckdb.DuckDBPyConnection,
+    temporary_dir: Path,
+    expected_application_rows: int | None,
+) -> dict[str, int]:
+    application_rows = _expected_union_count(connection, APPLICATION_KEY_COUNT_SQL)
+    if expected_application_rows is not None and application_rows != expected_application_rows:
+        raise ValueError(
+            f"Application source has {application_rows} rows; "
+            f"expected {expected_application_rows}"
+        )
+    return {
+        table: _validate_fact_file(
+            connection,
+            table,
+            temporary_dir / f"{table}.parquet",
+            key_column,
+            _expected_union_count(connection, key_count_sql),
+        )
+        for table, _, key_column, key_count_sql in GRAIN_FACTS
+    }
 
 
 def build_mart(
@@ -391,72 +443,11 @@ def build_mart(
             )
             _register_category_dimensions(connection)
 
-            for table, filename in (
-                ("Fact_Application", "application_fact.sql"),
-                ("Fact_BureauLoan", "bureau_loan_fact.sql"),
-                ("Fact_PreviousApplication", "previous_application_fact.sql"),
-            ):
+            for table, filename, _, _ in GRAIN_FACTS:
                 _copy_query(connection, _read_sql(filename), temporary_dir / f"{table}.parquet")
-
-            application_rows = _expected_union_count(
-                connection, "SELECT COUNT(*) FROM source_application"
+            row_counts.update(
+                _validate_grain_facts(connection, temporary_dir, expected_application_rows)
             )
-            if (
-                expected_application_rows is not None
-                and application_rows != expected_application_rows
-            ):
-                raise ValueError(
-                    f"Application source has {application_rows} rows; "
-                    f"expected {expected_application_rows}"
-                )
-            row_counts["Fact_Application"] = _validate_fact_file(
-                connection,
-                "Fact_Application",
-                temporary_dir / "Fact_Application.parquet",
-                "SK_ID_CURR",
-                application_rows,
-            )
-
-            bureau_rows = _expected_union_count(
-                connection,
-                """
-                SELECT COUNT(*) FROM (
-                    SELECT SK_ID_BUREAU FROM source_bureau
-                    UNION
-                    SELECT SK_ID_BUREAU FROM source_bureau_balance
-                )
-                """,
-            )
-            row_counts["Fact_BureauLoan"] = _validate_fact_file(
-                connection,
-                "Fact_BureauLoan",
-                temporary_dir / "Fact_BureauLoan.parquet",
-                "SK_ID_BUREAU",
-                bureau_rows,
-            )
-
-            previous_rows = _expected_union_count(
-                connection,
-                """
-                SELECT COUNT(*) FROM (
-                    SELECT SK_ID_PREV FROM source_previous_application
-                    UNION
-                    SELECT SK_ID_PREV FROM source_pos_cash
-                    UNION
-                    SELECT SK_ID_PREV FROM source_installments
-                    UNION
-                    SELECT SK_ID_PREV FROM source_credit_card
-                )
-                """,
-            )
-            row_counts["Fact_PreviousApplication"] = _validate_fact_file(
-                connection,
-                "Fact_PreviousApplication",
-                temporary_dir / "Fact_PreviousApplication.parquet",
-                "SK_ID_PREV",
-                previous_rows,
-            )
-
             row_counts.update(_write_independent_facts(connection, temporary_dir))
 
             _publish_files(temporary_dir, output_dir)

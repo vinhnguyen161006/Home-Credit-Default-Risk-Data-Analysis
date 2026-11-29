@@ -21,6 +21,7 @@ from typing import Final
 import polars as pl
 from sklearn.metrics import roc_auc_score
 
+from hcr.config import APPLICATION_TABLE, FEATURE_VERSION, ID_COLUMN, LABEL_COLUMN
 from hcr.modeling.baselines import exclude_holdout
 from hcr.paths import (
     ensure_parent,
@@ -42,11 +43,7 @@ MIN_CLASS_COUNT: Final = 2
 NEUTRAL_AUC: Final = 0.5
 TOP_SCORES_LOGGED: Final = 20
 UNIVARIATE_CHECK_TYPE: Final = "UnivariateAUC"
-ID_COLUMN: Final = "SK_ID_CURR"
-LABEL_COLUMN: Final = "TARGET"
 EXCLUDED_COLUMNS: Final = frozenset({ID_COLUMN, LABEL_COLUMN})
-APPLICATION_TABLE: Final = "application_train"
-FEATURE_VERSION: Final = "v1"
 
 
 class LeakageSuspicionError(Exception):
