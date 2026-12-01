@@ -170,6 +170,8 @@ def duckdb_temp_dir() -> Path:
     Pinned inside the gitignored data root so a spill never fills the system temp volume.
     """
     return data_dir() / DUCKDB_TEMP_DIR_NAME
+
+
 def mart_dir() -> Path:
     """Return the directory holding compact serving tables for Power BI."""
     return data_dir() / MART_DIR_NAME
