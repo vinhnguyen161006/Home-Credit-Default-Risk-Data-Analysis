@@ -15,6 +15,7 @@ import polars as pl
 import pytest
 from mlflow.tracking import MlflowClient
 
+from hcr.config import ID_COLUMN, LABEL_COLUMN
 from hcr.evaluation.confidence import auc_interval
 from hcr.modeling.baselines import (
     EXT_SOURCE_ONLY,
@@ -26,7 +27,6 @@ from hcr.modeling.baselines import (
     exclude_holdout,
     log_baseline_to_mlflow,
 )
-from hcr.modeling.pipeline import ID_COLUMN, LABEL_COLUMN
 from hcr.modeling.train import stratified_folds
 
 ROW_COUNT = 400

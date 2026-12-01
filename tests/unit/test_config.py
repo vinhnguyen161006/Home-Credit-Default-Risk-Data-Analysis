@@ -25,6 +25,7 @@ LOADERS_BY_FILE: list[tuple[str, Loader, str]] = [
     ("features.yml", config.load_feature_spec, "application_ratios"),
     ("model.yml", config.load_model_config, "random_seed"),
     ("cost.yml", config.load_cost_config, "profit_margin"),
+    ("dashboard.yml", config.load_dashboard_config, "income_type"),
 ]
 
 MSSQL_ENVIRONMENT = {
@@ -432,3 +433,21 @@ def test_feature_spec_unknown_rollup_function_raises(tmp_path: Path) -> None:
 
     with pytest.raises(config.ConfigError, match="median"):
         config.load_feature_spec(modified)
+
+
+def test_dashboard_config_exposes_income_type_threshold_and_iv_features() -> None:
+    dashboard = config.load_dashboard_config()
+
+    assert dashboard.min_income_type_applications == 1000
+    assert dashboard.other_income_type_label == "Other"
+    assert "CODE_GENDER" not in dashboard.iv_features
+    assert "AGE_YEARS" not in dashboard.iv_features
+
+
+def test_dashboard_config_with_empty_feature_list_is_rejected(tmp_path: Path) -> None:
+    modified = _write_modified_config(
+        tmp_path, "dashboard.yml", lambda data: data["information_value"].update(features=[])
+    )
+
+    with pytest.raises(config.ConfigError, match="non-empty"):
+        config.load_dashboard_config(modified)

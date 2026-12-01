@@ -11,6 +11,31 @@ rather than merely absent.
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Final
+
+import numpy as np
+import polars as pl
+import pytest
+
+from hcr.quality import leakage_checks
+from hcr.quality.leakage_checks import (
+    NEUTRAL_AUC,
+    UNIVARIATE_AUC_CEILING,
+    LeakageSuspicionError,
+    run_univariate_gate,
+    score_column_univariate,
+)
+
+ROW_COUNT: Final = 3000
+SEED: Final = 7
+POSITIVE_SHARE: Final = 0.3
+SPARSE_ROWS: Final = 900
+TINY_ROWS: Final = 30
+HOLDOUT_MODULO: Final = 5
+EXT_SOURCE_LIKE_SHIFT: Final = 0.35
+EXT_SOURCE_LIKE_AUC_RANGE: Final = (0.55, 0.70)
+
 
 def test_all_null_column_is_dropped_not_fatal() -> None:
     """TODO An entirely null column is removed and the run continues.
@@ -88,57 +113,122 @@ def test_correlation_survivor_choice_is_deterministic() -> None:
     raise NotImplementedError
 
 
-def test_univariate_auc_above_ceiling_stops_the_pipeline() -> None:
-    """TODO A column with AUC above 0.95 raises.
+def _labels(row_count: int = ROW_COUNT) -> pl.Series:
+    rng = np.random.default_rng(SEED)
+    return pl.Series("TARGET", (rng.random(row_count) < POSITIVE_SHARE).astype(int))
 
-    The system's most important gate. Assert the message names the column and its score.
-    """
-    raise NotImplementedError
+
+def _noisy_column(labels: pl.Series, shift: float) -> pl.Series:
+    rng = np.random.default_rng(SEED + 1)
+    values = rng.normal(size=len(labels)) + shift * labels.to_numpy()
+    return pl.Series("noisy", values)
+
+
+def test_univariate_auc_above_ceiling_stops_the_pipeline() -> None:
+    labels = _labels()
+    frame = pl.DataFrame(
+        {"leaky_copy": labels.cast(pl.Float64), "noisy": _noisy_column(labels, 0.3)}
+    )
+
+    with pytest.raises(LeakageSuspicionError, match=r"leaky_copy \(1\.0000\)"):
+        run_univariate_gate(frame, labels)
 
 
 def test_univariate_auc_detects_inverted_leakage() -> None:
-    """TODO A column with AUC 0.02 is also caught.
+    labels = _labels()
+    inverted = (1 - labels).cast(pl.Float64)
 
-    Direction does not matter for leakage. A one-sided check would pass a perfectly inverted label
-    copy, which is the same defect wearing a minus sign.
-    """
-    raise NotImplementedError
+    assert score_column_univariate(inverted, labels) > UNIVARIATE_AUC_CEILING
 
 
 def test_univariate_auc_ignores_nulls_rather_than_imputing() -> None:
-    """TODO A mostly-null leaking column is still caught.
+    labels = _labels()
+    mostly_null = pl.Series(
+        "sparse_leak",
+        [float(value) if position < SPARSE_ROWS else None for position, value in enumerate(labels)],
+    )
 
-    Mean imputation pulls the score toward 0.5 and would mask a column that leaks on the few rows
-    where it is present.
-    """
-    raise NotImplementedError
+    assert score_column_univariate(mostly_null, labels) > UNIVARIATE_AUC_CEILING
 
 
 def test_univariate_auc_returns_neutral_for_tiny_samples() -> None:
-    """TODO A column with 30 non-null rows scores 0.5 rather than a real value.
+    labels = _labels()
+    tiny = pl.Series(
+        "tiny_leak",
+        [float(value) if position < TINY_ROWS else None for position, value in enumerate(labels)],
+    )
 
-    A score from 30 rows is noise and would trigger the gate at random, which is how a gate gets
-    disabled.
-    """
-    raise NotImplementedError
-
-
-def test_univariate_gate_reads_training_rows_only() -> None:
-    """TODO The gate does not touch holdout rows.
-
-    Scoring the holdout here would read it before its single permitted use, which is exactly the
-    independence the split exists to protect.
-    """
-    raise NotImplementedError
+    assert score_column_univariate(tiny, labels) == NEUTRAL_AUC
 
 
-def test_ext_source_columns_pass_the_univariate_gate() -> None:
-    """TODO The real EXT_SOURCE columns do not trigger the gate.
+def test_univariate_auc_scores_categorical_columns_by_category_rate() -> None:
+    labels = _labels()
+    category = pl.Series("category", ["bad" if value else "good" for value in labels])
 
-    They score around 0.60 each. A gate that flags them is miscalibrated and would stop every
-    legitimate run.
-    """
-    raise NotImplementedError
+    assert score_column_univariate(category, labels) > UNIVARIATE_AUC_CEILING
+
+
+def test_ext_source_like_column_passes_the_univariate_gate() -> None:
+    labels = _labels()
+    frame = pl.DataFrame({"ext_like": _noisy_column(labels, EXT_SOURCE_LIKE_SHIFT)})
+
+    scores = run_univariate_gate(frame, labels)
+
+    assert EXT_SOURCE_LIKE_AUC_RANGE[0] < scores[0].auc < EXT_SOURCE_LIKE_AUC_RANGE[1]
+
+
+def _write_matrix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leak_on: str) -> dict[str, Path]:
+    labels = _labels()
+    identifiers = pl.Series("SK_ID_CURR", range(1, ROW_COUNT + 1))
+    is_holdout = identifiers.to_numpy() % HOLDOUT_MODULO == 0
+    rng = np.random.default_rng(SEED + 2)
+    leaking = np.where(
+        is_holdout if leak_on == "holdout" else ~is_holdout,
+        labels.to_numpy().astype(float),
+        rng.normal(size=ROW_COUNT),
+    )
+    locations = {
+        "features": tmp_path / "features.parquet",
+        "silver": tmp_path / "silver.parquet",
+        "holdout": tmp_path / "holdout.parquet",
+        "report": tmp_path / "report.parquet",
+    }
+    pl.DataFrame({"SK_ID_CURR": identifiers, "candidate": leaking}).write_parquet(
+        locations["features"]
+    )
+    pl.DataFrame({"SK_ID_CURR": identifiers, "TARGET": labels}).write_parquet(locations["silver"])
+    pl.DataFrame({"SK_ID_CURR": identifiers.filter(pl.Series(is_holdout))}).write_parquet(
+        locations["holdout"]
+    )
+    monkeypatch.setattr(leakage_checks, "features_path", lambda *_: locations["features"])
+    monkeypatch.setattr(leakage_checks, "silver_path", lambda _: locations["silver"])
+    monkeypatch.setattr(leakage_checks, "holdout_ids_path", lambda: locations["holdout"])
+    monkeypatch.setattr(leakage_checks, "univariate_auc_path", lambda _: locations["report"])
+    return locations
+
+
+def test_univariate_gate_reads_training_rows_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_matrix(tmp_path, monkeypatch, leak_on="holdout")
+
+    scores = leakage_checks.run("full")
+
+    assert all(not score.suspicious for score in scores)
+
+
+def test_univariate_report_is_written_before_raising(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locations = _write_matrix(tmp_path, monkeypatch, leak_on="training")
+
+    with pytest.raises(LeakageSuspicionError, match="candidate"):
+        leakage_checks.run("full")
+
+    report = pl.read_parquet(locations["report"])
+    assert report["Feature"].to_list() == ["candidate"]
+    assert report["IsSuspicious"].to_list() == [1]
+    assert report["CheckType"].to_list() == ["UnivariateAUC"]
 
 
 def test_all_gates_report_before_raising() -> None:

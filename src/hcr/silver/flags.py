@@ -25,8 +25,15 @@ from typing import TYPE_CHECKING, Final
 
 import polars as pl
 
-from hcr.config import load_data_contract, load_silver_rules
+from hcr.config import (
+    APPLICATION_TABLE,
+    FLAGS_TABLE,
+    ID_COLUMN,
+    load_data_contract,
+    load_silver_rules,
+)
 from hcr.paths import ensure_parent, silver_path
+from hcr.silver.row_flags import FLAG_DTYPE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -35,10 +42,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-CUSTOMER_KEY: Final = "SK_ID_CURR"
-APPLICATION_TABLE: Final = "application_train"
-FLAGS_TABLE: Final = "history_presence_flags"
-FLAG_DTYPE: Final = pl.Int8
 BUREAU_COVERAGE_TOLERANCE: Final = 0.05
 
 PARENT_ROUTES: Final = {
@@ -68,17 +71,17 @@ def extract_customer_ids(
     Raises:
         ValueError: If history lacks SK_ID_CURR and no parent route is supplied.
     """
-    if CUSTOMER_KEY in history.collect_schema().names():
-        ids = history.select(CUSTOMER_KEY)
+    if ID_COLUMN in history.collect_schema().names():
+        ids = history.select(ID_COLUMN)
     elif parent is not None and parent_key is not None:
         ids = (
             history.select(parent_key)
             .unique()
-            .join(parent.select(parent_key, CUSTOMER_KEY), on=parent_key, how="inner")
+            .join(parent.select(parent_key, ID_COLUMN), on=parent_key, how="inner")
         )
     else:
-        raise ValueError(f"History table has no {CUSTOMER_KEY} and no parent route")
-    return ids.select(CUSTOMER_KEY).drop_nulls().unique().collect().get_column(CUSTOMER_KEY)
+        raise ValueError(f"History table has no {ID_COLUMN} and no parent route")
+    return ids.select(ID_COLUMN).drop_nulls().unique().collect().get_column(ID_COLUMN)
 
 
 def customers_with_history(table: str) -> pl.Series:
@@ -124,7 +127,7 @@ def build_presence_flags(
         (~application_ids.is_in(customers_by_table[table])).cast(FLAG_DTYPE).alias(flag)
         for table, flag in flag_names.items()
     )
-    return pl.DataFrame({CUSTOMER_KEY: application_ids}).with_columns(*absence)
+    return pl.DataFrame({ID_COLUMN: application_ids}).with_columns(*absence)
 
 
 def assert_flags_complete(flags: pl.DataFrame, expected_rows: int) -> None:
@@ -138,8 +141,8 @@ def assert_flags_complete(flags: pl.DataFrame, expected_rows: int) -> None:
     """
     if len(flags) != expected_rows:
         raise ValueError(f"Flag frame has {len(flags)} rows, expected {expected_rows}")
-    if flags[CUSTOMER_KEY].n_unique() != len(flags):
-        raise ValueError(f"{CUSTOMER_KEY} repeats in the flag frame")
+    if flags[ID_COLUMN].n_unique() != len(flags):
+        raise ValueError(f"{ID_COLUMN} repeats in the flag frame")
     null_counts = flags.null_count().row(0, named=True)
     nulls = {column: count for column, count in null_counts.items() if count}
     if nulls:
@@ -172,9 +175,9 @@ def build_history_flags() -> int:
     contract = load_data_contract()
     application_ids = (
         pl.scan_parquet(silver_path(APPLICATION_TABLE))
-        .select(CUSTOMER_KEY)
+        .select(ID_COLUMN)
         .collect()
-        .get_column(CUSTOMER_KEY)
+        .get_column(ID_COLUMN)
     )
     flag_names = rules.history_presence_flags
     customers = {table: customers_with_history(table) for table in flag_names}

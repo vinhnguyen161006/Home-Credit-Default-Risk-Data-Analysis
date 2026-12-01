@@ -31,7 +31,17 @@ from typing import TYPE_CHECKING, Final
 
 import duckdb
 
-from hcr.config import FeatureSpec, load_feature_spec
+from hcr.config import (
+    APPLICATION_TABLE,
+    EXPECTED_APPLICATION_ROWS,
+    FEATURE_VERSION,
+    FIRST_STAGE,
+    FLAGS_TABLE,
+    ID_COLUMN,
+    LABEL_COLUMN,
+    FeatureSpec,
+    load_feature_spec,
+)
 from hcr.features.columns import (
     ColumnProvenance,
     FeatureColumn,
@@ -49,6 +59,7 @@ from hcr.paths import (
     sql_dir,
 )
 from hcr.split.make_holdout import load_holdout_ids
+from hcr.sql_quoting import quote_identifier, quote_literal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -59,17 +70,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-EXPECTED_CUSTOMER_ROWS: Final = 307511
-FEATURE_VERSION: Final = "v1"
 FEATURE_CONFIG_FILENAME: Final = "features.yml"
 CONFIGURATIONS: Final = ("full", "no_ext_source")
 DUCKDB_MEMORY_LIMIT: Final = "10GB"
 
-APPLICATION_TABLE: Final = "application_train"
-FLAGS_TABLE: Final = "history_presence_flags"
 RATIOS_RELATION: Final = "application_ratios"
-CUSTOMER_KEY: Final = "SK_ID_CURR"
-LABEL_COLUMN: Final = "TARGET"
 SILVER_TABLES: Final = (
     APPLICATION_TABLE,
     "bureau",
@@ -90,7 +95,6 @@ SQL_FILENAMES: Final = {
     "bureau": "bureau_agg.sql",
     "previous_application": "previous_agg.sql",
 }
-FIRST_STAGE: Final = 1
 SECOND_STAGE: Final = 2
 PASSTHROUGH: Final = "passthrough"
 RATIO: Final = "ratio"
@@ -269,7 +273,7 @@ def fold_stage_two(
         f"CREATE OR REPLACE TEMP TABLE {relation} AS {render_aggregation_sql(parent, columns)}"
     )
     rows = _scalar(connection, f"SELECT COUNT(*) FROM {relation}")
-    customers = _scalar(connection, f"SELECT COUNT(DISTINCT {CUSTOMER_KEY}) FROM {relation}")
+    customers = _scalar(connection, f"SELECT COUNT(DISTINCT {ID_COLUMN}) FROM {relation}")
     if rows != customers:
         raise AggregationError(
             f"The {parent} fold produced {rows} rows for {customers} customers; a join fanned out"
@@ -316,13 +320,13 @@ def assemble_matrix(
     }
     selections = _passthrough_selections(connection, feature_spec, excluded)
     joins = [
-        f"LEFT JOIN {RATIOS_RELATION} AS r ON a.{CUSTOMER_KEY} = r.{CUSTOMER_KEY}",
-        f"LEFT JOIN {FLAGS_TABLE} AS f ON a.{CUSTOMER_KEY} = f.{CUSTOMER_KEY}",
+        f"LEFT JOIN {RATIOS_RELATION} AS r ON a.{ID_COLUMN} = r.{ID_COLUMN}",
+        f"LEFT JOIN {FLAGS_TABLE} AS f ON a.{ID_COLUMN} = f.{ID_COLUMN}",
     ]
     for index, stage in enumerate(stage_twos):
         alias = f"s{index}"
         joins.append(
-            f"LEFT JOIN {stage.relation} AS {alias} ON a.{CUSTOMER_KEY} = {alias}.{CUSTOMER_KEY}"
+            f"LEFT JOIN {stage.relation} AS {alias} ON a.{ID_COLUMN} = {alias}.{ID_COLUMN}"
         )
         selections.extend(_stage_selections(connection, stage, alias))
 
@@ -331,11 +335,13 @@ def assemble_matrix(
         duplicated = sorted({name for name in names if names.count(name) > 1})
         raise AggregationError(f"The matrix would repeat columns: {', '.join(duplicated)}")
 
-    select_list = ",\n    ".join(f"{alias}.{_quote(column)}" for alias, column, _ in selections)
+    select_list = ",\n    ".join(
+        f"{alias}.{quote_identifier(column)}" for alias, column, _ in selections
+    )
     query = (
         f"SELECT\n    {select_list}\nFROM {APPLICATION_TABLE} AS a\n"
         + "\n".join(joins)
-        + f"\nORDER BY a.{CUSTOMER_KEY}"
+        + f"\nORDER BY a.{ID_COLUMN}"
     )
     _write_checked(connection, query, destination, expected_rows)
     return tuple(provenance for _, _, provenance in selections)
@@ -415,7 +421,10 @@ def run(configurations: tuple[str, ...] = CONFIGURATIONS) -> tuple[Path, ...]:
     """
     load_holdout_ids(holdout_ids_path())
     return build_features(
-        default_layout(configurations), load_feature_spec(), configurations, EXPECTED_CUSTOMER_ROWS
+        default_layout(configurations),
+        load_feature_spec(),
+        configurations,
+        EXPECTED_APPLICATION_ROWS,
     )
 
 
@@ -444,7 +453,7 @@ def _passthrough_selections(
         f"{RATIO_PREFIX}{name}": expression
         for name, expression in feature_spec.application_ratios.items()
     }
-    ratio_columns = [c for c in _columns_of(connection, RATIOS_RELATION) if c != CUSTOMER_KEY]
+    ratio_columns = [c for c in _columns_of(connection, RATIOS_RELATION) if c != ID_COLUMN]
     if set(ratio_columns) != set(ratio_expressions):
         raise AggregationError(
             f"The ratios query returned {sorted(ratio_columns)}, "
@@ -457,7 +466,7 @@ def _passthrough_selections(
         selections.append(("r", column, provenance))
 
     for column in _columns_of(connection, FLAGS_TABLE):
-        if column != CUSTOMER_KEY and column not in excluded:
+        if column != ID_COLUMN and column not in excluded:
             provenance = ColumnProvenance(
                 column, FLAGS_TABLE, column, FLAG, None, PASSTHROUGH_STAGE
             )
@@ -469,7 +478,7 @@ def _stage_selections(
     connection: duckdb.DuckDBPyConnection, stage: StageTwo, alias: str
 ) -> list[tuple[str, str, ColumnProvenance]]:
     generated = {column.name: column.provenance for column in stage.columns}
-    actual = [c for c in _columns_of(connection, stage.relation) if c != CUSTOMER_KEY]
+    actual = [c for c in _columns_of(connection, stage.relation) if c != ID_COLUMN]
     if set(actual) != set(generated):
         raise AggregationError(
             f"{stage.relation} columns disagree with the generated list: "
@@ -489,10 +498,6 @@ def _columns_of(connection: duckdb.DuckDBPyConnection, relation: str) -> list[st
     return [row[0] for row in connection.execute(f"DESCRIBE {relation}").fetchall()]
 
 
-def _quote(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
-
-
 def _write_checked(
     connection: duckdb.DuckDBPyConnection, query: str, destination: Path, expected_rows: int
 ) -> None:
@@ -504,11 +509,10 @@ def _write_checked(
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
     pending = destination.with_name(destination.name + TEMP_SUFFIX)
-    literal = str(pending).replace("'", "''")
-    connection.execute(f"COPY ({query}) TO '{literal}' (FORMAT PARQUET)")
+    connection.execute(f"COPY ({query}) TO {quote_literal(str(pending))} (FORMAT PARQUET)")
     shape = (
         connection.read_parquet(str(pending))
-        .aggregate(f"COUNT(*), COUNT(DISTINCT {CUSTOMER_KEY})")
+        .aggregate(f"COUNT(*), COUNT(DISTINCT {ID_COLUMN})")
         .fetchone()
     )
     if shape is None or shape[0] != expected_rows or shape[1] != expected_rows:

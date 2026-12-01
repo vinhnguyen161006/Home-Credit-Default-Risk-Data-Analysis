@@ -15,10 +15,9 @@ import numpy as np
 import polars as pl
 import pytest
 
-from hcr.config import load_model_config
+from hcr.config import EXPECTED_APPLICATION_ROWS, load_model_config
 from hcr.split.make_holdout import (
     EXPECTED_HOLDOUT_ROWS,
-    EXPECTED_TOTAL_APPLICATIONS,
     HoldoutReadError,
     SplitViolationError,
     assert_covers_all,
@@ -37,7 +36,7 @@ TOLERANCE_PP: float = 0.1
 
 
 def _synthetic_applications(
-    count: int = EXPECTED_TOTAL_APPLICATIONS, seed: int = SYNTHETIC_SEED
+    count: int = EXPECTED_APPLICATION_ROWS, seed: int = SYNTHETIC_SEED
 ) -> tuple[pl.Series, pl.Series]:
     rng = np.random.default_rng(seed)
     identifiers = pl.Series("SK_ID_CURR", np.arange(100_001, 100_001 + count))
