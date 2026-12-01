@@ -17,8 +17,9 @@ from typing import TYPE_CHECKING, Final
 
 import polars as pl
 
-from hcr.config import load_silver_rules
+from hcr.config import APPLICATION_TABLE, load_silver_rules
 from hcr.paths import bronze_path, ensure_parent, silver_path
+from hcr.silver.row_flags import FLAG_DTYPE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -27,13 +28,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-APPLICATION_TABLE: Final = "application_train"
 DAYS_PER_YEAR: Final = 365.25
 XNA_CODE: Final = "XNA"
 BUILDING_AVERAGE_SUFFIX: Final = "_AVG"
 BUILDING_DROPPED_SUFFIXES: Final = ("_MODE", "_MEDI")
 BUILDING_COMPLETE_FLAG: Final = "FLAG_BUILDING_INFO_COMPLETE"
-FLAG_DTYPE: Final = pl.Int8
 
 
 def null_employment_sentinel(frame: pl.DataFrame, rules: SilverRules) -> pl.DataFrame:
