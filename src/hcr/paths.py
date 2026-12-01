@@ -145,6 +145,12 @@ def features_path(version: str, configuration: str) -> Path:
     return data_dir() / FEATURES_DIR_NAME / filename
 
 
+def selected_features_path(version: str, configuration: str) -> Path:
+    """Return the filtered matrix while preserving the original feature matrix."""
+    source = features_path(version, configuration)
+    return source.with_name(f"{source.stem}_selected{source.suffix}")
+
+
 def manifest_path(version: str, configuration: str) -> Path:
     """Return the manifest sitting beside a feature matrix.
 
@@ -158,6 +164,11 @@ def manifest_path(version: str, configuration: str) -> Path:
         configuration: Either "full" or "no_ext_source".
     """
     return features_path(version, configuration).with_suffix(MANIFEST_SUFFIX)
+
+
+def selected_manifest_path(version: str, configuration: str) -> Path:
+    """Return the manifest beside a filtered feature matrix."""
+    return selected_features_path(version, configuration).with_suffix(MANIFEST_SUFFIX)
 
 
 def models_dir() -> Path:

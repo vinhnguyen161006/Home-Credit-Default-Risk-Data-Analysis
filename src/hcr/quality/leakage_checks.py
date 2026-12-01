@@ -22,11 +22,12 @@ import polars as pl
 from sklearn.metrics import roc_auc_score
 
 from hcr.config import APPLICATION_TABLE, FEATURE_VERSION, ID_COLUMN, LABEL_COLUMN
+from hcr.features.build import CONFIGURATIONS
 from hcr.modeling.baselines import exclude_holdout
 from hcr.paths import (
     ensure_parent,
-    features_path,
     holdout_ids_path,
+    selected_features_path,
     silver_path,
     univariate_auc_path,
 )
@@ -252,16 +253,18 @@ def run_ablation(
 
 
 def run(configuration: str = "full") -> tuple[UnivariateScore, ...]:
-    """Run the univariate gate over the training rows of one feature matrix.
+    """Run the univariate gate over the training rows of one selected feature matrix.
 
-    The score table is written before the gate raises, so the result document can cite
-    the distribution even when the verdict is a failure. The ablation runs separately,
-    from the modelling step where a trained model already exists.
+    Scores the matrix that training will read, after column selection, so a leaking
+    column cannot reach the model unscored. The score table is written before the gate
+    raises, so the result document can cite the distribution even when the verdict is a
+    failure. The ablation runs separately, from the modelling step where a trained model
+    already exists.
 
     Raises:
         LeakageSuspicionError: If any column exceeds the ceiling.
     """
-    features = pl.read_parquet(features_path(FEATURE_VERSION, configuration))
+    features = pl.read_parquet(selected_features_path(FEATURE_VERSION, configuration))
     applications = pl.read_parquet(
         silver_path(APPLICATION_TABLE), columns=[ID_COLUMN, LABEL_COLUMN]
     )
@@ -277,14 +280,19 @@ def run(configuration: str = "full") -> tuple[UnivariateScore, ...]:
 def main() -> None:
     """Entry point for `python -m hcr.quality.leakage_checks`.
 
-    Exits 1 after logging every offending column when the gate fails.
+    Scores every configuration before exiting, so one failure does not hide another.
+    Exits 1 after logging every offending column when any configuration fails.
     """
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-    try:
-        run()
-    except LeakageSuspicionError as error:
-        logger.exception("Univariate gate failed")
-        raise SystemExit(1) from error
+    failed_configurations = []
+    for configuration in CONFIGURATIONS:
+        try:
+            run(configuration)
+        except LeakageSuspicionError:
+            logger.exception("Univariate gate failed for %s", configuration)
+            failed_configurations.append(configuration)
+    if failed_configurations:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
