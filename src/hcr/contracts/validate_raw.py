@@ -21,7 +21,7 @@ import duckdb
 import polars as pl
 from pandera.errors import SchemaErrors
 
-from hcr.config import load_data_contract
+from hcr.config import APPLICATION_TABLE, LABEL_COLUMN, load_data_contract
 from hcr.contracts.measure import (
     count_target_values,
     find_duplicate_keys,
@@ -40,8 +40,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 COVERAGE_TOLERANCE_ROWS: Final = 0
-TARGET_TABLE: Final = "application_train"
-TARGET_COLUMN: Final = "TARGET"
 TARGET_RATE_TOLERANCE: Final = 0.0005
 BUREAU_TABLE: Final = "bureau"
 BUREAU_BALANCE_TABLE: Final = "bureau_balance"
@@ -182,7 +180,7 @@ def check_target_labels(invalid_count: int) -> str | None:
     """
     if invalid_count == 0:
         return None
-    return f"{TARGET_TABLE}: {invalid_count} {TARGET_COLUMN} values are null or outside 0 and 1"
+    return f"{APPLICATION_TABLE}: {invalid_count} {LABEL_COLUMN} values are null or outside 0 and 1"
 
 
 def check_target_distribution(positive_count: int, total: int, expected_rate: float) -> str | None:
@@ -197,12 +195,12 @@ def check_target_distribution(positive_count: int, total: int, expected_rate: fl
         A violation message, or None when the rate is within tolerance.
     """
     if total == 0:
-        return f"{TARGET_TABLE}: no rows to compute the {TARGET_COLUMN} rate from"
+        return f"{APPLICATION_TABLE}: no rows to compute the {LABEL_COLUMN} rate from"
     observed_rate = positive_count / total
     if abs(observed_rate - expected_rate) <= TARGET_RATE_TOLERANCE:
         return None
     rates = f"{observed_rate:.3%} vs {expected_rate:.3%} expected"
-    return f"{TARGET_TABLE}: {TARGET_COLUMN} positive rate {rates}"
+    return f"{APPLICATION_TABLE}: {LABEL_COLUMN} positive rate {rates}"
 
 
 def report_coverage(observed: dict[str, int], expected: dict[str, int]) -> None:
@@ -358,9 +356,9 @@ def _target_violations(
     parquet_path: Path,
     connection: duckdb.DuckDBPyConnection,
 ) -> tuple[str | None, ...]:
-    if table != TARGET_TABLE:
+    if table != APPLICATION_TABLE:
         return ()
-    counts = count_target_values(connection, parquet_path, TARGET_COLUMN)
+    counts = count_target_values(connection, parquet_path, LABEL_COLUMN)
     return (
         check_target_labels(counts.invalid),
         check_target_distribution(counts.positive, counts.total, contract.target_positive_rate),
@@ -373,7 +371,7 @@ def _report_measured_coverage(
     resolve_path: Callable[[str], Path],
     connection: duckdb.DuckDBPyConnection,
 ) -> None:
-    tables = (BUREAU_TABLE, BUREAU_BALANCE_TABLE, TARGET_TABLE)
+    tables = (BUREAU_TABLE, BUREAU_BALANCE_TABLE, APPLICATION_TABLE)
     passed_tables = {report.table for report in reports if report.passed}
     if not passed_tables.issuperset(tables):
         logger.warning("Coverage not measured: %s did not all pass", ", ".join(tables))

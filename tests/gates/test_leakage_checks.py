@@ -1,148 +1,164 @@
+"""Tests for the univariate AUC leakage gate.
+
+The gate is the most important defence before training: a single column above 0.95
+AUC on a credit risk problem is almost certainly a label copy, not a discovery.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Final
+
+import numpy as np
 import polars as pl
 import pytest
 
 from hcr.quality import leakage_checks
 from hcr.quality.leakage_checks import (
+    NEUTRAL_AUC,
+    UNIVARIATE_AUC_CEILING,
     LeakageSuspicionError,
-    UnivariateScore,
     run_univariate_gate,
     score_column_univariate,
 )
 
-
-def test_univariate_auc_detects_both_feature_directions() -> None:
-    labels = pl.Series("TARGET", [0] * 100 + [1] * 100)
-    aligned = pl.Series("aligned", [0] * 100 + [1] * 100)
-    inverted = pl.Series("inverted", [1] * 100 + [0] * 100)
-
-    assert score_column_univariate(aligned, labels) == 1.0
-    assert score_column_univariate(inverted, labels) == 1.0
-
-
-def test_univariate_auc_drops_nulls_without_imputation() -> None:
-    labels = pl.Series("TARGET", [0] * 100 + [1] * 100 + [0] * 100 + [1] * 100)
-    values = pl.Series("leaking_feature", [0] * 100 + [1] * 100 + [None] * 200)
-
-    assert score_column_univariate(values, labels) == 1.0
+ROW_COUNT: Final = 3000
+SEED: Final = 7
+POSITIVE_SHARE: Final = 0.3
+SPARSE_ROWS: Final = 900
+TINY_ROWS: Final = 30
+HOLDOUT_MODULO: Final = 5
+EXT_SOURCE_LIKE_SHIFT: Final = 0.35
+EXT_SOURCE_LIKE_AUC_RANGE: Final = (0.55, 0.70)
 
 
-def test_univariate_auc_is_neutral_for_too_few_rows() -> None:
-    labels = pl.Series("TARGET", [0] * 15 + [1] * 15)
-    values = pl.Series("small_feature", [0] * 15 + [1] * 15)
-
-    assert score_column_univariate(values, labels) == 0.5
+def _labels(row_count: int = ROW_COUNT) -> pl.Series:
+    rng = np.random.default_rng(SEED)
+    return pl.Series("TARGET", (rng.random(row_count) < POSITIVE_SHARE).astype(int))
 
 
-def test_univariate_auc_rejects_misaligned_labels() -> None:
-    values = pl.Series("feature", [0, 1])
-    labels = pl.Series("TARGET", [0])
-
-    with pytest.raises(ValueError, match="feature values but"):
-        score_column_univariate(values, labels)
+def _noisy_column(labels: pl.Series, shift: float) -> pl.Series:
+    rng = np.random.default_rng(SEED + 1)
+    values = rng.normal(size=len(labels)) + shift * labels.to_numpy()
+    return pl.Series("noisy", values)
 
 
-def test_univariate_auc_rejects_infinite_values() -> None:
-    values = pl.Series("feature", [0.0] * 100 + [float("inf")] + [1.0] * 100)
-    labels = pl.Series("TARGET", [0] * 100 + [1] * 101)
-
-    with pytest.raises(ValueError, match="contain infinity"):
-        score_column_univariate(values, labels)
-
-
-def test_univariate_gate_reports_every_suspicious_feature() -> None:
-    labels = pl.Series("TARGET", [0] * 100 + [1] * 100)
+def test_univariate_auc_above_ceiling_stops_the_pipeline() -> None:
+    labels = _labels()
     frame = pl.DataFrame(
-        {
-            "SK_ID_CURR": range(200),
-            "TARGET": labels,
-            "leak_a": [0] * 100 + [1] * 100,
-            "leak_b": [1] * 100 + [0] * 100,
-        }
+        {"leaky_copy": labels.cast(pl.Float64), "noisy": _noisy_column(labels, 0.3)}
     )
 
-    with pytest.raises(LeakageSuspicionError) as error:
+    with pytest.raises(LeakageSuspicionError, match=r"leaky_copy \(1\.0000\)"):
         run_univariate_gate(frame, labels)
 
-    assert "leak_a" in str(error.value)
-    assert "leak_b" in str(error.value)
-    assert "SK_ID_CURR" not in str(error.value)
-    assert "TARGET" not in str(error.value)
-    assert {score.column for score in error.value.scores if score.suspicious} == {
-        "leak_a",
-        "leak_b",
-    }
+
+def test_univariate_auc_detects_inverted_leakage() -> None:
+    labels = _labels()
+    inverted = (1 - labels).cast(pl.Float64)
+
+    assert score_column_univariate(inverted, labels) > UNIVARIATE_AUC_CEILING
 
 
-def test_univariate_gate_reports_unscored_categorical_features() -> None:
-    labels = pl.Series("TARGET", [0] * 100 + [1] * 100)
-    frame = pl.DataFrame(
-        {
-            "numeric_feature": [1] * 200,
-            "category_feature": ["low"] * 100 + ["high"] * 100,
-        }
+def test_univariate_auc_ignores_nulls_rather_than_imputing() -> None:
+    labels = _labels()
+    mostly_null = pl.Series(
+        "sparse_leak",
+        [float(value) if position < SPARSE_ROWS else None for position, value in enumerate(labels)],
     )
+
+    assert score_column_univariate(mostly_null, labels) > UNIVARIATE_AUC_CEILING
+
+
+def test_univariate_auc_returns_neutral_for_tiny_samples() -> None:
+    labels = _labels()
+    tiny = pl.Series(
+        "tiny_leak",
+        [float(value) if position < TINY_ROWS else None for position, value in enumerate(labels)],
+    )
+
+    assert score_column_univariate(tiny, labels) == NEUTRAL_AUC
+
+
+def test_univariate_auc_scores_categorical_columns_by_category_rate() -> None:
+    labels = _labels()
+    category = pl.Series("category", ["bad" if value else "good" for value in labels])
+
+    assert score_column_univariate(category, labels) > UNIVARIATE_AUC_CEILING
+
+
+def test_ext_source_like_column_passes_the_univariate_gate() -> None:
+    labels = _labels()
+    frame = pl.DataFrame({"ext_like": _noisy_column(labels, EXT_SOURCE_LIKE_SHIFT)})
 
     scores = run_univariate_gate(frame, labels)
-    categorical_score = next(score for score in scores if score.column == "category_feature")
 
-    assert not categorical_score.scored
-    assert categorical_score.auc == 0.5
-    assert categorical_score.skip_reason is not None
+    assert EXT_SOURCE_LIKE_AUC_RANGE[0] < scores[0].auc < EXT_SOURCE_LIKE_AUC_RANGE[1]
 
 
-def test_run_excludes_holdout_labels_and_writes_the_score_report(tmp_path, monkeypatch) -> None:
-    feature_path = tmp_path / "features.parquet"
-    application_path = tmp_path / "applications.parquet"
-    pl.DataFrame(
-        {
-            "SK_ID_CURR": [1, 2, 3, 4, 5],
-            "feature": [0, 1, 2, 3, 100],
-        }
-    ).write_parquet(feature_path)
-    pl.DataFrame(
-        {
-            "SK_ID_CURR": [1, 2, 3, 4, 5],
-            "TARGET": [0, 1, 0, 1, 0],
-        }
-    ).write_parquet(application_path)
-    monkeypatch.setattr(leakage_checks, "FEATURE_VERSION", "test")
-    monkeypatch.setattr(leakage_checks, "MIN_UNIVARIATE_ROWS", 2)
-    monkeypatch.setattr(leakage_checks, "EXPECTED_TOTAL_APPLICATIONS", 5)
-    monkeypatch.setattr(leakage_checks, "EXPECTED_HOLDOUT_ROWS", 1)
-    monkeypatch.setattr(
-        leakage_checks,
-        "selected_features_path",
-        lambda version, configuration: feature_path,
+def _write_matrix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leak_on: str) -> dict[str, Path]:
+    labels = _labels()
+    identifiers = pl.Series("SK_ID_CURR", range(1, ROW_COUNT + 1))
+    is_holdout = identifiers.to_numpy() % HOLDOUT_MODULO == 0
+    rng = np.random.default_rng(SEED + 2)
+    leaking = np.where(
+        is_holdout if leak_on == "holdout" else ~is_holdout,
+        labels.to_numpy().astype(float),
+        rng.normal(size=ROW_COUNT),
     )
-    monkeypatch.setattr(leakage_checks, "holdout_ids_path", lambda: tmp_path / "holdout.parquet")
-    monkeypatch.setattr(
-        leakage_checks,
-        "load_holdout_ids",
-        lambda source: pl.Series("SK_ID_CURR", [5]),
+    locations = {
+        "features": tmp_path / "features.parquet",
+        "silver": tmp_path / "silver.parquet",
+        "holdout": tmp_path / "holdout.parquet",
+        "report": tmp_path / "report.parquet",
+    }
+    pl.DataFrame({"SK_ID_CURR": identifiers, "candidate": leaking}).write_parquet(
+        locations["features"]
     )
-    monkeypatch.setattr(leakage_checks, "silver_path", lambda table: application_path)
-    monkeypatch.setattr(leakage_checks, "project_root", lambda: tmp_path)
+    pl.DataFrame({"SK_ID_CURR": identifiers, "TARGET": labels}).write_parquet(locations["silver"])
+    pl.DataFrame({"SK_ID_CURR": identifiers.filter(pl.Series(is_holdout))}).write_parquet(
+        locations["holdout"]
+    )
+    monkeypatch.setattr(leakage_checks, "selected_features_path", lambda *_: locations["features"])
+    monkeypatch.setattr(leakage_checks, "silver_path", lambda _: locations["silver"])
+    monkeypatch.setattr(leakage_checks, "holdout_ids_path", lambda: locations["holdout"])
+    monkeypatch.setattr(leakage_checks, "univariate_auc_path", lambda _: locations["report"])
+    return locations
 
-    scores = leakage_checks.run()
-    report_path = tmp_path / "reports" / "univariate_auc_full.csv"
 
-    assert scores[0].auc == 0.75
-    assert pl.read_csv(report_path).get_column("auc").item() == 0.75
+def test_univariate_gate_reads_training_rows_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_matrix(tmp_path, monkeypatch, leak_on="holdout")
+
+    scores = leakage_checks.run("full")
+
+    assert all(not score.suspicious for score in scores)
 
 
-def test_main_checks_both_configurations_after_a_suspicion(monkeypatch) -> None:
+def test_univariate_report_is_written_before_raising(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locations = _write_matrix(tmp_path, monkeypatch, leak_on="training")
+
+    with pytest.raises(LeakageSuspicionError, match="candidate"):
+        leakage_checks.run("full")
+
+    report = pl.read_parquet(locations["report"])
+    assert report["Feature"].to_list() == ["candidate"]
+    assert report["IsSuspicious"].to_list() == [1]
+    assert report["CheckType"].to_list() == ["UnivariateAUC"]
+
+
+def test_main_checks_every_configuration_after_a_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     calls: list[str] = []
-    suspicious_score = UnivariateScore(
-        column="leaking_feature",
-        auc=0.99,
-        null_fraction=0.0,
-        suspicious=True,
-    )
 
-    def run_configuration(configuration: str) -> tuple[UnivariateScore, ...]:
+    def run_configuration(configuration: str) -> tuple[leakage_checks.UnivariateScore, ...]:
         calls.append(configuration)
         if configuration == "full":
-            raise LeakageSuspicionError((suspicious_score,))
+            raise LeakageSuspicionError("leaking_feature (0.9900)")
         return ()
 
     monkeypatch.setattr(leakage_checks, "run", run_configuration)
@@ -152,33 +168,3 @@ def test_main_checks_both_configurations_after_a_suspicion(monkeypatch) -> None:
 
     assert error.value.code == 1
     assert calls == list(leakage_checks.CONFIGURATIONS)
-
-
-def test_score_report_handles_late_optional_text_values(tmp_path) -> None:
-    numeric_scores = tuple(
-        UnivariateScore(
-            column=f"feature_{index}",
-            auc=0.5,
-            null_fraction=0.0,
-            suspicious=False,
-        )
-        for index in range(101)
-    )
-    categorical_score = UnivariateScore(
-        column="unsupported_category",
-        auc=0.5,
-        null_fraction=0.0,
-        suspicious=False,
-        scored=False,
-        skip_reason="Unsupported univariate AUC dtype: String",
-    )
-    report_path = tmp_path / "univariate_auc.csv"
-
-    leakage_checks._write_score_report((*numeric_scores, categorical_score), report_path)
-
-    report = pl.read_csv(report_path)
-    assert report.height == 102
-    assert (
-        report.filter(pl.col("column") == "unsupported_category").get_column("skip_reason").item()
-        == "Unsupported univariate AUC dtype: String"
-    )

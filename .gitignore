@@ -23,9 +23,8 @@ venv/
 reports/figures/*.png
 reports/figures/*.svg
 
-powerbi/**/.pbi/
-powerbi/**/cache.abf
 *.pbix
+!powerbi/HomeCredit.pbix
 
 .DS_Store
 Thumbs.db
