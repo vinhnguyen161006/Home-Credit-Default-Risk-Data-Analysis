@@ -189,9 +189,12 @@ configurations:
 
 selection:
   rationale: >-
-    Fixed before looking at any result and never tuned against AUC. Adjusting a
-    selection criterion after seeing the score is how a filter becomes a
-    hyperparameter fitted to the evaluation set.
+    Fixed before looking at any result and never tuned against AUC. A feature is
+    removed only when its null fraction strictly exceeds the configured ceiling.
+    This keeps EXT_SOURCE_1 at about 56 percent missing and OWN_CAR_AGE at about
+    66 percent missing. Correlation sampling uses the project seed, and a pair
+    keeps the column with fewer nulls, then the shorter name, then alphabetical
+    order.
   max_null_fraction: 0.95
   drop_constant_columns: true
   max_absolute_correlation: 0.98

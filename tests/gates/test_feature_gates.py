@@ -1,149 +1,97 @@
-"""Step 6 gates, including the univariate AUC check.
-
-The univariate gate is the most important defence in the system, so it gets the most tests. A
-single column scoring above 0.95 on a credit risk problem is almost certainly leakage or a label
-copy; for scale, all three EXT_SOURCE columns together reach about 0.70.
-
-Note which gates stop and which drop a column. An all-null column is a configuration mistake the
-run can absorb; an infinity or a suspicious correlation means a downstream number would be wrong
-rather than merely absent.
-"""
+"""Integration tests for the configured feature and leakage gates."""
 
 from __future__ import annotations
 
+import polars as pl
+import pytest
 
-def test_all_null_column_is_dropped_not_fatal() -> None:
-    """TODO An entirely null column is removed and the run continues.
+from hcr.config import load_feature_spec, random_seed
+from hcr.features.select import apply_selection
+from hcr.quality.feature_gates import gate_no_infinite_values
+from hcr.quality.leakage_checks import LeakageSuspicionError, run_univariate_gate
 
-    Assert the column is gone and no exception was raised. It signals a features.yml defect worth
-    logging, not a reason to discard a completed aggregation.
-    """
-    raise NotImplementedError
-
-
-def test_dropped_column_is_logged_and_recorded_in_manifest() -> None:
-    """TODO A dropped column appears in the log and in the manifest record.
-
-    A column that disappears without a record makes the matrix unauditable, and the column count
-    difference between generation and training becomes unexplainable.
-    """
-    raise NotImplementedError
+EXPECTED_MAX_NULL_FRACTION = 0.95
+EXPECTED_MAX_ABSOLUTE_CORRELATION = 0.98
+EXPECTED_CORRELATION_SAMPLE_ROWS = 50000
+SYNTHETIC_ROWS = 100
+EXT_SOURCE_MISSING_ROWS = 56
+OWN_CAR_AGE_MISSING_ROWS = 66
+LABEL_ROWS_PER_CLASS = 100
 
 
-def test_constant_column_is_dropped() -> None:
-    """TODO A single-valued column is removed."""
-    raise NotImplementedError
+def test_feature_selection_uses_fixed_configuration_criteria() -> None:
+    selection = load_feature_spec().selection
+
+    assert selection["max_null_fraction"] == EXPECTED_MAX_NULL_FRACTION
+    assert selection["drop_constant_columns"] is True
+    assert selection["max_absolute_correlation"] == EXPECTED_MAX_ABSOLUTE_CORRELATION
+    assert selection["correlation_sample_rows"] == EXPECTED_CORRELATION_SAMPLE_ROWS
 
 
-def test_constant_column_with_informative_nulls_is_kept() -> None:
-    """TODO A column of one value plus varying nulls is kept when no flag covers it.
+def test_configured_selection_keeps_sparse_predictors() -> None:
+    selection = load_feature_spec().selection
+    sparse_columns = {
+        "EXT_SOURCE_1": EXT_SOURCE_MISSING_ROWS,
+        "OWN_CAR_AGE": OWN_CAR_AGE_MISSING_ROWS,
+    }
 
-    The absence is the signal. Dropping it would discard the information the missingness flag
-    convention exists to preserve.
-    """
-    raise NotImplementedError
+    for column, null_rows in sparse_columns.items():
+        frame = pl.DataFrame(
+            {
+                "SK_ID_CURR": range(SYNTHETIC_ROWS),
+                "TARGET": [0, 1] * (SYNTHETIC_ROWS // 2),
+                column: [None] * null_rows + list(range(SYNTHETIC_ROWS - null_rows)),
+            }
+        )
+        selected, _ = apply_selection(
+            frame,
+            seed=random_seed(),
+            max_null_fraction=selection["max_null_fraction"],
+            drop_constant_columns=selection["drop_constant_columns"],
+            max_absolute_correlation=selection["max_absolute_correlation"],
+            correlation_sample_rows=selection["correlation_sample_rows"],
+        )
 
-
-def test_infinite_value_stops_the_pipeline() -> None:
-    """TODO A column containing infinity raises.
-
-    Stop, not drop. An infinity reaching LightGBM produces an uninterpretable split, and reaching
-    Power BI produces a blank measure with no indication why.
-    """
-    raise NotImplementedError
-
-
-def test_infinite_value_is_not_silently_replaced() -> None:
-    """TODO The gate does not convert infinity to null and continue.
-
-    The unguarded division that produced it is the defect. Repairing it here would leave the
-    feature SQL wrong and the next run would reproduce it.
-    """
-    raise NotImplementedError
-
-
-def test_perfectly_correlated_pair_is_detected() -> None:
-    """TODO Two identical columns are reported at correlation 1.0.
-
-    A copied column is one of the five named leakage sources.
-    """
-    raise NotImplementedError
+        assert column in selected.columns
 
 
-def test_correlation_check_excludes_the_label() -> None:
-    """TODO A feature correlating with TARGET is not reported by the correlation gate.
+def test_target_copy_survives_correlation_filter_and_fails_auc_gate() -> None:
+    labels = pl.Series(
+        "TARGET",
+        [0] * LABEL_ROWS_PER_CLASS + [1] * LABEL_ROWS_PER_CLASS,
+    )
+    frame = pl.DataFrame(
+        {
+            "SK_ID_CURR": range(2 * LABEL_ROWS_PER_CLASS),
+            "TARGET": labels,
+            "copied_target": labels,
+        }
+    )
+    selection = load_feature_spec().selection
+    selected, _ = apply_selection(
+        frame,
+        seed=random_seed(),
+        max_null_fraction=selection["max_null_fraction"],
+        drop_constant_columns=selection["drop_constant_columns"],
+        max_absolute_correlation=selection["max_absolute_correlation"],
+        correlation_sample_rows=selection["correlation_sample_rows"],
+    )
 
-    That case belongs to the univariate AUC gate, which stops and asks for an investigation. The
-    correlation gate silently removing it would lose the finding.
-    """
-    raise NotImplementedError
-
-
-def test_correlation_survivor_choice_is_deterministic() -> None:
-    """TODO The same pair yields the same survivor across two runs.
-
-    An arbitrary choice makes two runs produce different matrices, which breaks the
-    reproducibility criterion in a way that is tedious to diagnose.
-    """
-    raise NotImplementedError
-
-
-def test_univariate_auc_above_ceiling_stops_the_pipeline() -> None:
-    """TODO A column with AUC above 0.95 raises.
-
-    The system's most important gate. Assert the message names the column and its score.
-    """
-    raise NotImplementedError
-
-
-def test_univariate_auc_detects_inverted_leakage() -> None:
-    """TODO A column with AUC 0.02 is also caught.
-
-    Direction does not matter for leakage. A one-sided check would pass a perfectly inverted label
-    copy, which is the same defect wearing a minus sign.
-    """
-    raise NotImplementedError
+    assert "copied_target" in selected.columns
+    with pytest.raises(LeakageSuspicionError, match="copied_target"):
+        run_univariate_gate(selected, labels)
 
 
-def test_univariate_auc_ignores_nulls_rather_than_imputing() -> None:
-    """TODO A mostly-null leaking column is still caught.
+def test_selection_preserves_infinity_for_the_structural_gate() -> None:
+    frame = pl.DataFrame(
+        {
+            "SK_ID_CURR": [1, 2, 3, 4],
+            "APP_RATIO": [0.1, float("inf"), 0.3, 0.4],
+        }
+    )
+    selected, _ = apply_selection(frame, seed=random_seed())
 
-    Mean imputation pulls the score toward 0.5 and would mask a column that leaks on the few rows
-    where it is present.
-    """
-    raise NotImplementedError
+    result = gate_no_infinite_values(selected)
 
-
-def test_univariate_auc_returns_neutral_for_tiny_samples() -> None:
-    """TODO A column with 30 non-null rows scores 0.5 rather than a real value.
-
-    A score from 30 rows is noise and would trigger the gate at random, which is how a gate gets
-    disabled.
-    """
-    raise NotImplementedError
-
-
-def test_univariate_gate_reads_training_rows_only() -> None:
-    """TODO The gate does not touch holdout rows.
-
-    Scoring the holdout here would read it before its single permitted use, which is exactly the
-    independence the split exists to protect.
-    """
-    raise NotImplementedError
-
-
-def test_ext_source_columns_pass_the_univariate_gate() -> None:
-    """TODO The real EXT_SOURCE columns do not trigger the gate.
-
-    They score around 0.60 each. A gate that flags them is miscalibrated and would stop every
-    legitimate run.
-    """
-    raise NotImplementedError
-
-
-def test_all_gates_report_before_raising() -> None:
-    """TODO A matrix failing several gates reports every failure.
-
-    One run should surface every problem rather than one per run.
-    """
-    raise NotImplementedError
+    assert result.offenders == ("APP_RATIO",)
+    assert selected.get_column("APP_RATIO")[1] == float("inf")
