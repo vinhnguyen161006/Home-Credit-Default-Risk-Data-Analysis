@@ -44,7 +44,7 @@ Nói cách khác, khung đã dựng xong, việc còn lại là viết phần ru
 | 4 | Làm sạch dữ liệu | 3 | `make silver` | xong |
 | 5 | Tách holdout | 4 | `make split` | xong |
 | 6 | Tạo đặc trưng | **5** | `make features` | xong |
-| 7 | Lọc đặc trưng và chặn rò rỉ | 6 | `make gates` | chưa |
+| 7 | Lọc đặc trưng và chặn rò rỉ | 6 | `make gates` | xong |
 | 8 | Mô hình mốc | 4 (và file tỷ lệ của Task 6) | `make train` | chưa |
 | 9 | Mô hình chính | **7**, 8 | `make train` | chưa |
 | 10 | Hiệu chỉnh, chọn ngưỡng, quy điểm | 9 | `make train` | chưa |
@@ -299,6 +299,8 @@ Lớp phòng thủ quan trọng nhất là kiểm tra AUC từng cột. Một c�
 - Không cột nào có AUC đơn lẻ vượt 0,95.
 - Không cột nào chứa giá trị vô cực.
 - Có đủ hai phiên bản ma trận, và log ghi lại các cột đã bị loại.
+
+**Kết quả (01/12/2026).** `make gates` đạt trên dữ liệu thật. `full` giữ 537/655 cột, `no_ext_source` giữ 531/649 cột; `EXT_SOURCE_1` và `OWN_CAR_AGE` được giữ lại. AUC đơn lẻ cao nhất là 0,68 (`EXT_SOURCE_3`) ở `full` và 0,66 ở `no_ext_source`, không cột nào vượt 0,95. Không có giá trị vô cực. Ma trận đã lọc ghi ra `features_v1_<cấu hình>_selected.parquet`, kèm manifest ghi lý do loại từng cột. Kiểm định bỏ đặc trưng (`run_ablation`) cần mô hình đã huấn luyện nên làm ở Task 9.
 
 ---
 
