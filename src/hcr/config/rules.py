@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
-from hcr.config.models import OutlierFlag, TableContract
+from hcr.config.models import BaselineConfig, OutlierFlag, TableContract
 from hcr.config.values import (
     ConfigError,
     parse_string_mapping,
@@ -19,6 +19,7 @@ from hcr.config.values import (
     require_keys,
     require_mapping,
     require_number,
+    require_section,
     require_string,
     require_string_tuple,
     strip_annotations,
@@ -28,6 +29,7 @@ EMPLOYMENT_SENTINEL_VALUE: Final = 365243
 HISTORY_SENTINEL_PLACEHOLDER: Final = "{column}"
 FEATURE_PREFIXES: Final = frozenset({"APP", "BURO", "BB", "PREV", "POS", "INST", "CC"})
 FIRST_STAGE: Final = 1
+AGGREGATION_FUNCTIONS: Final = frozenset({"count", "sum", "mean", "max", "min", "std"})
 SYNTHETIC_OVERSAMPLING_FORBIDDEN: Final = "forbidden"
 MIN_CV_SPLITS: Final = 2
 ACCEPTANCE_KEYS: Final = (
@@ -36,6 +38,43 @@ ACCEPTANCE_KEYS: Final = (
     "leakage_alarm_auc",
     "univariate_auc_max",
 )
+BASELINE_NAMES: Final = (
+    "constant_rate",
+    "logistic_ext_source_only",
+    "logistic_application_and_ratios",
+)
+EXT_SOURCE_BASELINE: Final = "logistic_ext_source_only"
+BASELINE_TOLERANCE_KEY: Final = "expected_auc_tolerance"
+
+
+def parse_baselines(value: Any, source: Path) -> BaselineConfig:
+    """Return the baseline reference values after checking every baseline is declared.
+
+    Each of the three sequence steps must carry an expected AUC, otherwise a result could
+    be reported with no frame of reference.
+    """
+    section = require_mapping(value, "baselines", source)
+    require_keys(section, (*BASELINE_NAMES, BASELINE_TOLERANCE_KEY), source)
+    expected_auc = {
+        name: require_number(
+            require_section(section, name, ("expected_auc",), source)["expected_auc"],
+            f"baselines.{name}.expected_auc",
+            source,
+        )
+        for name in BASELINE_NAMES
+    }
+    ext_source = require_section(section, EXT_SOURCE_BASELINE, ("features",), source)
+    return BaselineConfig(
+        expected_auc=expected_auc,
+        ext_source_features=require_string_tuple(
+            ext_source["features"], f"baselines.{EXT_SOURCE_BASELINE}.features", source
+        ),
+        auc_tolerance=require_number(
+            section[BASELINE_TOLERANCE_KEY],
+            f"baselines.{BASELINE_TOLERANCE_KEY}",
+            source,
+        ),
+    )
 
 
 def parse_table_contract(name: str, entry: Any, source: Path) -> TableContract:
@@ -134,6 +173,21 @@ def validate_prefixes(
     duplicated = sorted({prefix for prefix in declared if declared.count(prefix) > 1})
     if duplicated:
         raise ConfigError(f"{source}: prefixes declared more than once: {', '.join(duplicated)}")
+
+
+def validate_aggregation_functions(functions: tuple[str, ...], field: str, source: Path) -> None:
+    """Assert a declared function list is non-empty, repeat-free and from the known set.
+
+    A misspelt function would otherwise reach the generated SQL, where the failure
+    names a SQL error rather than the config line that caused it.
+    """
+    if not functions:
+        raise ConfigError(f"{source}: {field} must not be empty")
+    unknown = sorted(set(functions) - AGGREGATION_FUNCTIONS)
+    if unknown:
+        raise ConfigError(f"{source}: {field} has unknown functions: {', '.join(unknown)}")
+    if len(set(functions)) != len(functions):
+        raise ConfigError(f"{source}: {field} repeats a function")
 
 
 def validate_source_entry(name: str, entry: Mapping[str, Any], source: Path) -> None:
