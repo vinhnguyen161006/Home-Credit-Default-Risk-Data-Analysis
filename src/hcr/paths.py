@@ -34,6 +34,7 @@ MODELS_DIR_NAME: Final = "models"
 REPORTS_DIR_NAME: Final = "reports"
 FIGURES_DIR_NAME: Final = "figures"
 DUCKDB_TEMP_DIR_NAME: Final = "duckdb_tmp"
+MART_DIR_NAME: Final = "mart"
 
 HOLDOUT_IDS_FILENAME: Final = "holdout_ids.parquet"
 HOLDOUT_USAGE_FILENAME: Final = "holdout_usage.json"
@@ -169,6 +170,9 @@ def duckdb_temp_dir() -> Path:
     Pinned inside the gitignored data root so a spill never fills the system temp volume.
     """
     return data_dir() / DUCKDB_TEMP_DIR_NAME
+def mart_dir() -> Path:
+    """Return the directory holding compact serving tables for Power BI."""
+    return data_dir() / MART_DIR_NAME
 
 
 def sql_dir() -> Path:
@@ -186,6 +190,11 @@ def ddl_dir() -> Path:
     Resolved from the package location for the same reason as sql_dir.
     """
     return PACKAGE_DIR / "serving" / "ddl"
+
+
+def serving_sql_dir() -> Path:
+    """Return the directory holding DuckDB serving aggregation queries."""
+    return PACKAGE_DIR / "serving" / "sql"
 
 
 def figures_dir() -> Path:
