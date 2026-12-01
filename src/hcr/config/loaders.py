@@ -13,7 +13,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Final
 
-from hcr.config.models import CostConfig, DataContract, FeatureSpec, ModelConfig, SilverRules
+from hcr.config.models import (
+    CostConfig,
+    DashboardConfig,
+    DataContract,
+    FeatureSpec,
+    ModelConfig,
+    SilverRules,
+)
 from hcr.config.rules import (
     parse_acceptance,
     parse_baselines,
@@ -30,6 +37,7 @@ from hcr.config.rules import (
     validate_threshold_grid,
 )
 from hcr.config.values import (
+    ConfigError,
     load_yaml,
     parse_nested_field,
     parse_string_mapping,
@@ -52,6 +60,7 @@ SILVER_RULES_FILENAME: Final = "silver_rules.yml"
 FEATURES_FILENAME: Final = "features.yml"
 MODEL_FILENAME: Final = "model.yml"
 COST_FILENAME: Final = "cost.yml"
+DASHBOARD_FILENAME: Final = "dashboard.yml"
 
 EXPECTED_TABLES: Final = (
     "application_train",
@@ -353,6 +362,50 @@ def load_cost_config(path: Path | None = None) -> CostConfig:
         loss_given_default=fractions["loss_given_default"],
         threshold_grid=threshold_grid,
         decile_count=require_int(reporting["decile_count"], "reporting.decile_count", source),
+    )
+
+
+def load_dashboard_config(path: Path | None = None) -> DashboardConfig:
+    """Load and validate configs/dashboard.yml.
+
+    Args:
+        path: Override for the file location, used by tests.
+
+    Raises:
+        ConfigError: If a key is missing, a count is not positive, or the variable list
+            is empty.
+    """
+    source = _resolve_config_path(path, DASHBOARD_FILENAME)
+    data = load_yaml(source)
+    require_keys(data, ("income_type", "information_value"), source)
+    income_type = require_section(data, "income_type", ("min_applications", "other_label"), source)
+    information_value = require_section(
+        data, "information_value", ("quantile_bins", "woe_smoothing", "features"), source
+    )
+    min_applications = require_int(
+        income_type["min_applications"], "income_type.min_applications", source
+    )
+    quantile_bins = require_int(
+        information_value["quantile_bins"], "information_value.quantile_bins", source
+    )
+    features = require_string_tuple(
+        information_value["features"], "information_value.features", source
+    )
+    smoothing = require_number(
+        information_value["woe_smoothing"], "information_value.woe_smoothing", source
+    )
+    if min(min_applications, quantile_bins) < 1 or smoothing <= 0 or not features:
+        raise ConfigError(
+            f"{source.name}: counts must be positive, smoothing above zero, features non-empty"
+        )
+    return DashboardConfig(
+        min_income_type_applications=min_applications,
+        other_income_type_label=require_string(
+            income_type["other_label"], "income_type.other_label", source
+        ),
+        iv_features=features,
+        iv_quantile_bins=quantile_bins,
+        woe_smoothing=smoothing,
     )
 
 
