@@ -57,6 +57,16 @@ def test_manifest_sits_beside_its_feature_matrix() -> None:
     assert manifest.name == "features_v1_full.manifest.json"
 
 
+def test_selected_matrix_and_manifest_are_separate_from_source() -> None:
+    source = paths.features_path("v1", "full")
+    selected = paths.selected_features_path("v1", "full")
+    manifest = paths.selected_manifest_path("v1", "full")
+
+    assert selected != source
+    assert selected.name == "features_v1_full_selected.parquet"
+    assert manifest == selected.with_suffix(paths.MANIFEST_SUFFIX)
+
+
 def test_sql_and_ddl_directories_resolve_inside_the_package() -> None:
     assert any(paths.sql_dir().glob("*.sql"))
     assert any(paths.ddl_dir().glob("*.sql"))
