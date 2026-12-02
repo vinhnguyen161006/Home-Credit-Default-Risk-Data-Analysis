@@ -447,9 +447,10 @@ Test **không chạm dữ liệu thật** (2,5 GB làm bộ test chậm đến m
 
 | FILE | NỘI DUNG |
 | --- | --- |
-| `01_eda_application.ipynb` | Khám phá bảng application, xác nhận 7 bẫy có thật với đúng tỷ lệ. |
-| `02_eda_history_tables.ipynb` | Khám phá 6 bảng lịch sử. |
-| `03_model_diagnostics.ipynb` | Chẩn đoán mô hình sau huấn luyện. |
+| `01_data_exploration.ipynb` | Khám phá application và sáu bảng lịch sử bằng Silver Parquet. |
+| `02_feature_engineering.ipynb` | Kiểm tra cấu hình feature, xây matrix tùy chọn và chạy quality gates. |
+| `03_model_training.ipynb` | Chạy baseline CV và trình bày kết quả MLflow; không đọc holdout. |
+| `04_serving_workflow.ipynb` | Xây mart Parquet và nạp lớp phục vụ vào SQL Server. |
 
 Notebook chỉ để khám phá và trình bày. Đoạn code nào cần chạy lại phải chuyển vào `src/`.
 

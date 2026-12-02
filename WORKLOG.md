@@ -174,7 +174,7 @@ Dùng hai notebook EDA để xác nhận 7 lỗi trên có thật trong dữ li�
 | `src/hcr/silver/flags.py` | sinh cột cờ: cờ thiếu, cờ không đi làm, cờ có lịch sử |
 | `configs/silver_rules.yml` | rà lại danh sách cột và quy tắc cho khớp dữ liệu thật |
 | `tests/unit/test_silver_rules.py` | **mỗi lỗi trong 7 lỗi một test riêng**, kèm test gate bước 3 |
-| `notebooks/01_eda_application.ipynb`, `notebooks/02_eda_history_tables.ipynb` | EDA xác nhận lỗi (chỉ để khám phá, không chứa logic pipeline) |
+| `notebooks/01_data_exploration.ipynb` | Khám phá bảng application và sáu bảng lịch sử (chỉ để khám phá, không chứa logic pipeline) |
 
 **Xong khi**
 - Không cột `DAYS_*` nào còn giá trị `365243`.
@@ -432,7 +432,7 @@ Lớp phòng thủ quan trọng nhất là kiểm tra AUC từng cột. Một c�
 | `src/hcr/evaluation/fairness.py` | ba phép đo công bằng theo giới tính và nhóm tuổi |
 | `src/hcr/evaluation/explain.py` | SHAP tổng thể, gộp theo biến gốc và theo nhóm đặc trưng |
 | `configs/model.yml` (mục `acceptance`, `fairness`) | khoảng AUC chấp nhận, định nghĩa nhóm tuổi |
-| `notebooks/03_model_diagnostics.ipynb` | hình minh họa (chỉ trình bày) |
+| `notebooks/03_model_training.ipynb` | Chạy và trình bày baseline; chỉ đọc kết quả từ MLflow |
 | `tests/unit/test_fairness.py` | **tạo mới**: ba phép đo tính đúng trên dữ liệu mẫu có hai nhóm biết trước kết quả |
 | `tests/unit/test_holdout_report.py` | **tạo mới**: đọc lần hai mà không có `--force` thì báo lỗi |
 
