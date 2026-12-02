@@ -80,3 +80,10 @@ def test_ensure_parent_creates_missing_directories(tmp_path: Path) -> None:
     assert returned == target
     assert target.parent.is_dir()
     assert not target.exists()
+
+
+def test_quality_paths_sit_under_the_quality_directory() -> None:
+    assert paths.quality_dir().parent == paths.data_dir()
+    assert paths.univariate_auc_path("full") == paths.quality_dir() / "univariate_auc_full.parquet"
+    assert paths.feature_iv_path().parent == paths.quality_dir()
+    assert paths.gender_proxy_path().parent == paths.quality_dir()

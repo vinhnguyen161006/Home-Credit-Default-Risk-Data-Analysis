@@ -20,8 +20,8 @@ from typing import TYPE_CHECKING, Final, cast
 
 import polars as pl
 
-from hcr.config import load_feature_spec, random_seed
-from hcr.features.build import CONFIGURATIONS, FEATURE_VERSION
+from hcr.config import FEATURE_VERSION, load_feature_spec, random_seed
+from hcr.features.build import CONFIGURATIONS
 from hcr.paths import (
     ensure_parent,
     features_path,

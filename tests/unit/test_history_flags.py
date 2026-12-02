@@ -16,9 +16,8 @@ from conftest import (
     NO_BUREAU_HISTORY_ROWS,
     NO_PREVIOUS_APPLICATION_ROWS,
 )
-from hcr.config import load_silver_rules
+from hcr.config import ID_COLUMN, load_silver_rules
 from hcr.silver.flags import (
-    CUSTOMER_KEY,
     assert_flags_complete,
     build_presence_flags,
     extract_customer_ids,
@@ -36,14 +35,14 @@ PREVIOUS_FLAG = "FLAG_NO_PREVIOUS_APPLICATION"
 
 def _application_ids() -> pl.Series:
     return pl.Series(
-        CUSTOMER_KEY, [FIRST_APPLICATION_ID + row for row in range(FIXTURE_APPLICATION_ROWS)]
+        ID_COLUMN, [FIRST_APPLICATION_ID + row for row in range(FIXTURE_APPLICATION_ROWS)]
     )
 
 
 def _flag_frame(flag_values: list[int | None]) -> pl.DataFrame:
     return pl.DataFrame(
         {
-            CUSTOMER_KEY: list(range(len(flag_values))),
+            ID_COLUMN: list(range(len(flag_values))),
             BUREAU_FLAG: pl.Series(flag_values, dtype=pl.Int8),
         }
     )
@@ -54,7 +53,7 @@ def test_customer_ids_are_read_directly_when_the_table_carries_them(
 ) -> None:
     ids = extract_customer_ids(bureau_frame.lazy(), None, None)
 
-    assert set(ids.to_list()) == set(bureau_frame[CUSTOMER_KEY].to_list())
+    assert set(ids.to_list()) == set(bureau_frame[ID_COLUMN].to_list())
     assert ids.n_unique() == len(ids)
 
 
@@ -64,12 +63,12 @@ def test_customer_ids_resolve_through_the_parent_when_the_table_lacks_them(
     ids = extract_customer_ids(bureau_balance_frame.lazy(), bureau_frame.lazy(), "SK_ID_BUREAU")
 
     with_balance = set(bureau_balance_frame["SK_ID_BUREAU"].to_list())
-    expected = bureau_frame.filter(pl.col("SK_ID_BUREAU").is_in(with_balance))[CUSTOMER_KEY]
+    expected = bureau_frame.filter(pl.col("SK_ID_BUREAU").is_in(with_balance))[ID_COLUMN]
     assert set(ids.to_list()) == set(expected.to_list())
 
 
 def test_customer_ids_without_key_or_parent_raise(bureau_balance_frame: pl.DataFrame) -> None:
-    with pytest.raises(ValueError, match=CUSTOMER_KEY):
+    with pytest.raises(ValueError, match=ID_COLUMN):
         extract_customer_ids(bureau_balance_frame.lazy(), None, None)
 
 
@@ -77,23 +76,23 @@ def test_presence_flags_mark_exactly_the_customers_without_history(
     bureau_frame: pl.DataFrame, previous_application_frame: pl.DataFrame
 ) -> None:
     customers = {
-        "bureau": bureau_frame[CUSTOMER_KEY].unique(),
-        "previous_application": previous_application_frame[CUSTOMER_KEY].unique(),
+        "bureau": bureau_frame[ID_COLUMN].unique(),
+        "previous_application": previous_application_frame[ID_COLUMN].unique(),
     }
     names = {"bureau": BUREAU_FLAG, "previous_application": PREVIOUS_FLAG}
 
     flags = build_presence_flags(_application_ids(), customers, names)
 
-    no_bureau = set(flags.filter(pl.col(BUREAU_FLAG) == 1)[CUSTOMER_KEY].to_list())
+    no_bureau = set(flags.filter(pl.col(BUREAU_FLAG) == 1)[ID_COLUMN].to_list())
     assert no_bureau == {FIRST_APPLICATION_ID + row for row in NO_BUREAU_HISTORY_ROWS}
-    no_previous = set(flags.filter(pl.col(PREVIOUS_FLAG) == 1)[CUSTOMER_KEY].to_list())
+    no_previous = set(flags.filter(pl.col(PREVIOUS_FLAG) == 1)[ID_COLUMN].to_list())
     assert {FIRST_APPLICATION_ID + row for row in NO_PREVIOUS_APPLICATION_ROWS} <= no_previous
 
 
 def test_presence_flags_keep_a_row_for_a_customer_absent_from_every_table() -> None:
     flags = build_presence_flags(
         _application_ids(),
-        {"bureau": pl.Series(CUSTOMER_KEY, [], dtype=pl.Int64)},
+        {"bureau": pl.Series(ID_COLUMN, [], dtype=pl.Int64)},
         {"bureau": BUREAU_FLAG},
     )
 
@@ -115,7 +114,7 @@ def test_flag_gate_rejects_a_missing_row() -> None:
 
 
 def test_flag_gate_rejects_a_repeated_customer() -> None:
-    repeated = _flag_frame([0, 1]).with_columns(pl.lit(1).alias(CUSTOMER_KEY))
+    repeated = _flag_frame([0, 1]).with_columns(pl.lit(1).alias(ID_COLUMN))
 
     with pytest.raises(ValueError, match="repeats"):
         assert_flags_complete(repeated, expected_rows=2)

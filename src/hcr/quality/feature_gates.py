@@ -14,14 +14,13 @@ from typing import Final
 
 import polars as pl
 
-from hcr.config import load_feature_spec, random_seed
-from hcr.features.build import CONFIGURATIONS, FEATURE_VERSION
+from hcr.config import EXPECTED_APPLICATION_ROWS, FEATURE_VERSION, load_feature_spec, random_seed
+from hcr.features.build import CONFIGURATIONS
 from hcr.features.select import CORRELATION_SAMPLE_ROWS
 from hcr.paths import selected_features_path
 
 logger = logging.getLogger(__name__)
 
-EXPECTED_CUSTOMER_ROWS: Final = 307511
 MAX_ABSOLUTE_CORRELATION: Final = 0.98
 FEATURE_METADATA_COLUMNS: Final = frozenset({"SK_ID_CURR", "TARGET"})
 MISSING_FLAG_PREFIX: Final = "FLAG_MISSING_"
@@ -62,7 +61,7 @@ class GateResult:
 
 def gate_row_count(
     frame: pl.DataFrame,
-    expected_rows: int = EXPECTED_CUSTOMER_ROWS,
+    expected_rows: int = EXPECTED_APPLICATION_ROWS,
 ) -> GateResult:
     """Check that the matrix has one row per application and unique customer ids.
 
@@ -297,7 +296,7 @@ def run(configuration: str = "full") -> tuple[GateResult, ...]:
         raise TypeError("Feature selection correlation_sample_rows must be an integer")
 
     results = (
-        gate_row_count(frame, expected_rows=EXPECTED_CUSTOMER_ROWS),
+        gate_row_count(frame, expected_rows=EXPECTED_APPLICATION_ROWS),
         gate_no_all_null_columns(frame),
         gate_no_constant_columns(frame),
         gate_no_infinite_values(frame),

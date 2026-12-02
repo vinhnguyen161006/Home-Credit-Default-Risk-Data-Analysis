@@ -235,7 +235,7 @@ archive/           raw CSV source, gitignored
 
 **A — ma trận huấn luyện:** một dòng một `SK_ID_CURR`, ~500–800 cột, rộng, phẳng, không chuẩn hóa, Parquet. Không index, không ràng buộc, **không nạp vào SQL Server**. Mỗi phiên bản đi kèm **manifest** ghi: danh sách cột, phép tổng hợp sinh ra từng cột, hash dữ liệu nguồn. Không manifest thì một cột như `BURO_AMT_CREDIT_SUM_MEAN` không truy được về cách tính.
 
-**B — star schema BI:** hẹp, ~30 trường nghiệp vụ, tên cột đọc được, index và ràng buộc đầy đủ.
+**B — star schema BI:** hẹp, ~45 trường nghiệp vụ, tên cột đọc được, index và ràng buộc đầy đủ. Phạm vi chi tiết theo [DASHBOARD_PLAN.md](DASHBOARD_PLAN.md).
 
 | Bảng | Grain | PK | Dòng dự kiến |
 | --- | --- | --- | --- |
@@ -249,10 +249,20 @@ archive/           raw CSV source, gitignored
 | `Dim_AgeBand` | nhóm tuổi | `AgeBandKey` | 7 |
 | `Dim_IncomeBand` | nhóm thu nhập | `IncomeBandKey` | 6 |
 | `Dim_RiskBand` | dải điểm rủi ro | `RiskBandKey` | 6 |
+| `Dim_Gender` | giới tính (`XNA` → `-1`) | `GenderKey` | 3 |
+| `Dim_IncomeType` | loại thu nhập, gộp nhóm dưới 1.000 hồ sơ | `IncomeTypeKey` | 6 |
+| `Dim_ExtSourceBand` | decile `EXT_SOURCE_MEAN`, điểm cắt tính trên train | `ExtSourceBandKey` | 11 |
+| `Dim_DelinquencyBand` | mức trễ trả góp nặng nhất | `DelinquencyBandKey` | 7 |
+| `Dim_PrevRefusalBand` | số lần bị từ chối ở đơn trước | `PrevRefusalBandKey` | 5 |
+| `Dim_Threshold` | bảng tham số ngưỡng 0,01–0,60, bước 0,01; không cần dòng `-1` | `Threshold` | 60 |
 
-Số dòng dimension đã cộng một dòng cho giá trị không xác định.
+Số dòng dimension đã cộng một dòng cho giá trị không xác định (trừ `Dim_Threshold`).
 
-`Fact_Application` mang ba nhóm cột: foreign key (9 cột `*Key`), measure (`AMT_CREDIT`, `AMT_ANNUITY`, `AMT_INCOME_TOTAL`, `AMT_GOODS_PRICE`, `CREDIT_INCOME_RATIO`, `ANNUITY_INCOME_RATIO`), và kết quả mô hình (`TARGET`, `PD_Predicted`, `CreditScore`, `Model_Version`, `IsHoldout`).
+`Fact_Application` mang năm nhóm cột: foreign key (14 cột `*Key`), measure (`AMT_CREDIT`, `AMT_ANNUITY`, `AMT_INCOME_TOTAL`, `AMT_GOODS_PRICE`, `CREDIT_INCOME_RATIO`, `ANNUITY_INCOME_RATIO`), thuộc tính hồ sơ (`EXT_SOURCE_*`, `REGION_RATING_CLIENT`, `FLAG_OWN_CAR`, `FLAG_OWN_REALTY`, `FLAG_NO_EMPLOYMENT`, `YEARS_EMPLOYED`, các cờ thiếu dữ liệu), tổng hợp lịch sử (khoảng 6 cột `BURO_`/`PREV_`/`INST_`/`CC_` cùng cờ hiện diện), và kết quả mô hình (`TARGET`, `PD_Predicted`, `CreditScore`, `Model_Version`, `IsHoldout`, `DecileKey`).
+
+Bảng kết quả mô hình nằm độc lập, không có quan hệ với `Fact_Application`: `Fact_ModelMetrics`, `Fact_ThresholdCurve` (nối một chiều với `Dim_Threshold`), `Fact_FairnessMetrics`, `Fact_ShapGlobal`, `Fact_LeakageChecks`. Riêng `Fact_ShapLocal` (top 3 lý do mỗi hồ sơ holdout) nối một chiều từ `Fact_Application` qua `SK_ID_CURR` để phục vụ drill-through.
+
+**Giữ nguyên ba bảng của Task 12** (`Dim_Customer`, `Fact_BureauLoan`, `Fact_PreviousApplication`) trong database theo quyết định của người dùng, không gỡ. Chúng nằm ngoài dashboard: khi Get data trong Power BI chỉ chọn `Fact_Application`, các `Dim_*` và ba bảng kết quả độc lập, không import ba bảng này, và không lấy giới tính từ `Dim_Customer` (nó gán `XNA` thành `'Unknown'` thay vì khóa `-1`). Không dựng thêm bảng grain khoản vay mới.
 
 `TARGET` và `PD_Predicted` nằm cạnh nhau trong cùng fact là lựa chọn có chủ đích: cho phép dashboard đo chất lượng chính mô hình, không chỉ mô tả danh mục.
 
@@ -260,7 +270,7 @@ Số dòng dimension đã cộng một dòng cho giá trị không xác định.
 
 1. Khóa là số nguyên tự sinh, **không dùng chuỗi nghiệp vụ làm khóa**.
 2. Mỗi dimension có một dòng cho giá trị không xác định, khóa `-1`. Fact không bao giờ chứa FK null.
-3. Dimension có thứ tự tự nhiên phải có cột `SortOrder`: `Dim_AgeBand`, `Dim_IncomeBand`, `Dim_RiskBand`, `Dim_Education`.
+3. Dimension có thứ tự tự nhiên phải có cột `SortOrder`: `Dim_AgeBand`, `Dim_IncomeBand`, `Dim_RiskBand`, `Dim_Education`, `Dim_ExtSourceBand`, `Dim_DelinquencyBand`, `Dim_PrevRefusalBand`.
 
 Mỗi `SK_ID_CURR` xuất hiện đúng một lần ⇒ không có slowly changing dimension.
 
