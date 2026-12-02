@@ -25,8 +25,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-ID_COLUMN: Final = "SK_ID_CURR"
-LABEL_COLUMN: Final = "TARGET"
+from hcr.config import ID_COLUMN, LABEL_COLUMN
 
 PREPROCESS_STEP: Final = "preprocess"
 ESTIMATOR_STEP: Final = "estimator"

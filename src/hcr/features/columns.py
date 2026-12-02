@@ -17,8 +17,8 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
-from hcr.config import FeatureSpec
-from hcr.config.rules import FEATURE_PREFIXES, FIRST_STAGE
+from hcr.config import FIRST_STAGE, FeatureSpec
+from hcr.config.rules import FEATURE_PREFIXES
 
 IDENTIFIER_PATTERN: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 DAYS_PER_MONTH: Final = 30

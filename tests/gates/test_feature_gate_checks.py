@@ -159,7 +159,7 @@ def test_structural_runner_passes_selected_matrix(tmp_path, monkeypatch) -> None
             "APP_FEATURE": [0.1, 0.4, 0.2, 0.3],
         }
     ).write_parquet(matrix_path)
-    monkeypatch.setattr(feature_gates, "EXPECTED_CUSTOMER_ROWS", EXPECTED_SMALL_ROW_COUNT)
+    monkeypatch.setattr(feature_gates, "EXPECTED_APPLICATION_ROWS", EXPECTED_SMALL_ROW_COUNT)
     monkeypatch.setattr(
         feature_gates,
         "selected_features_path",
@@ -184,7 +184,7 @@ def test_structural_runner_reports_every_failed_gate(tmp_path, monkeypatch) -> N
             "APP_SECOND": [2.0, 4.0, 6.0, 8.0],
         }
     ).write_parquet(matrix_path)
-    monkeypatch.setattr(feature_gates, "EXPECTED_CUSTOMER_ROWS", EXPECTED_SMALL_ROW_COUNT)
+    monkeypatch.setattr(feature_gates, "EXPECTED_APPLICATION_ROWS", EXPECTED_SMALL_ROW_COUNT)
     monkeypatch.setattr(
         feature_gates,
         "selected_features_path",

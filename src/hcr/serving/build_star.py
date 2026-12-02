@@ -9,12 +9,42 @@ from typing import Final
 
 import duckdb
 
-from hcr.paths import mart_dir, serving_sql_dir, silver_path
-from hcr.serving.dimensions import build_application_dimensions
+from hcr.config import (
+    APPLICATION_TABLE,
+    EXPECTED_APPLICATION_ROWS,
+    FEATURE_CONFIGURATION,
+    FEATURE_VERSION,
+    ID_COLUMN,
+    DashboardConfig,
+    load_dashboard_config,
+)
+from hcr.paths import (
+    feature_iv_path,
+    features_path,
+    gender_proxy_path,
+    holdout_ids_path,
+    mart_dir,
+    serving_sql_dir,
+    silver_path,
+    univariate_auc_path,
+)
+from hcr.serving.dimensions import UNKNOWN_KEY, build_application_dimensions
+from hcr.sql_quoting import quote_literal
 
 logger = logging.getLogger(__name__)
 
-APPLICATION_TABLE: Final = "application_train"
+HOLDOUT_SOURCE: Final = "holdout_ids"
+FEATURES_SOURCE: Final = "features"
+ANALYSIS_SOURCES: Final = ("univariate_auc", "feature_iv", "gender_proxy")
+SILVER_SOURCES: Final = (
+    APPLICATION_TABLE,
+    "bureau",
+    "bureau_balance",
+    "previous_application",
+    "pos_cash_balance",
+    "installments_payments",
+    "credit_card_balance",
+)
 SOURCE_TABLES: Final = (
     APPLICATION_TABLE,
     "bureau",
@@ -23,6 +53,9 @@ SOURCE_TABLES: Final = (
     "pos_cash_balance",
     "installments_payments",
     "credit_card_balance",
+    HOLDOUT_SOURCE,
+    FEATURES_SOURCE,
+    *ANALYSIS_SOURCES,
 )
 SOURCE_VIEWS: Final = {
     "application_train": "source_application",
@@ -32,6 +65,42 @@ SOURCE_VIEWS: Final = {
     "pos_cash_balance": "source_pos_cash",
     "installments_payments": "source_installments",
     "credit_card_balance": "source_credit_card",
+    HOLDOUT_SOURCE: "source_holdout_ids",
+    FEATURES_SOURCE: "source_features",
+    "univariate_auc": "source_univariate_auc",
+    "feature_iv": "source_feature_iv",
+    "gender_proxy": "source_gender_proxy",
+}
+FEATURE_COLUMNS: Final = (
+    "SK_ID_CURR",
+    "FLAG_NO_BUREAU_HISTORY",
+    "FLAG_NO_PREVIOUS_APPLICATION",
+    "FLAG_NO_POS_CASH_HISTORY",
+    "FLAG_NO_INSTALMENT_HISTORY",
+    "FLAG_NO_CREDIT_CARD_HISTORY",
+    "BURO_CREDIT_DAY_OVERDUE_MAX",
+    "BURO_AMT_CREDIT_SUM_OVERDUE_MAX",
+    "PREV_STATUS_IS_REFUSED_SUM",
+    "INST_PAYMENT_DELAY_DAYS_MAX_MAX",
+    "INST_IS_LATE_MEAN_MEAN",
+    "CC_UTILIZATION_MEAN_MEAN",
+    "INST_PAYMENT_RATIO_MEAN_MEAN",
+)
+INDEPENDENT_FACT_QUERIES: Final = {
+    "Fact_LeakageChecks": (
+        "SELECT CheckType, Configuration, Feature, AUC, NullFraction, IsSuspicious, Rank, "
+        "regexp_replace(Feature, '_[0-9]+M$', '') AS MetricFamily, "
+        "TRY_CAST(regexp_extract(Feature, '_([0-9]+)M$', 1) AS INTEGER) AS WindowMonths "
+        "FROM source_univariate_auc ORDER BY Rank"
+    ),
+    "Fact_FeatureIV": (
+        "SELECT Feature, Bin, BinOrder, N, BadRate, WOE, IVContribution, IV "
+        "FROM source_feature_iv ORDER BY Feature, BinOrder"
+    ),
+    "Fact_FairnessMetrics": (
+        'SELECT Attribute, "Group", Dataset, N, Positives, AUC, CI_Low, CI_High '
+        'FROM source_gender_proxy ORDER BY Attribute, "Group", Dataset'
+    ),
 }
 DIMENSION_TABLES: Final = (
     "Dim_Customer",
@@ -44,11 +113,21 @@ DIMENSION_TABLES: Final = (
     "Dim_AgeBand",
     "Dim_IncomeBand",
     "Dim_RiskBand",
+    "Dim_Gender",
+    "Dim_IncomeType",
+    "Dim_ExtSourceBand",
+    "Dim_DelinquencyBand",
+    "Dim_PrevRefusalBand",
+    "Dim_UtilizationBand",
+    "Dim_EmploymentBand",
+    "Dim_PaymentRatioBand",
+    "Dim_Threshold",
 )
 FACT_TABLES: Final = (
     "Fact_Application",
     "Fact_BureauLoan",
     "Fact_PreviousApplication",
+    *INDEPENDENT_FACT_QUERIES,
 )
 MART_TABLES: Final = (*DIMENSION_TABLES, *FACT_TABLES)
 DIMENSION_SQL_VIEWS: Final = {
@@ -62,13 +141,45 @@ DIMENSION_SQL_VIEWS: Final = {
     "Dim_AgeBand": "dim_age_band",
     "Dim_IncomeBand": "dim_income_band",
     "Dim_RiskBand": "dim_risk_band",
+    "Dim_Gender": "dim_gender",
+    "Dim_IncomeType": "dim_income_type",
+    "Dim_ExtSourceBand": "dim_ext_source_band",
+    "Dim_DelinquencyBand": "dim_delinquency_band",
+    "Dim_PrevRefusalBand": "dim_prev_refusal_band",
+    "Dim_UtilizationBand": "dim_utilization_band",
+    "Dim_EmploymentBand": "dim_employment_band",
+    "Dim_PaymentRatioBand": "dim_payment_ratio_band",
+    "Dim_Threshold": "dim_threshold",
 }
-EXPECTED_APPLICATION_ROWS: Final = 307511
-UNKNOWN_KEY: Final = -1
-
-
-def _sql_literal(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+APPLICATION_KEY_COUNT_SQL: Final = "SELECT COUNT(*) FROM source_application"
+BUREAU_LOAN_KEY_COUNT_SQL: Final = """
+    SELECT COUNT(*) FROM (
+        SELECT SK_ID_BUREAU FROM source_bureau
+        UNION
+        SELECT SK_ID_BUREAU FROM source_bureau_balance
+    )
+"""
+PREVIOUS_APPLICATION_KEY_COUNT_SQL: Final = """
+    SELECT COUNT(*) FROM (
+        SELECT SK_ID_PREV FROM source_previous_application
+        UNION
+        SELECT SK_ID_PREV FROM source_pos_cash
+        UNION
+        SELECT SK_ID_PREV FROM source_installments
+        UNION
+        SELECT SK_ID_PREV FROM source_credit_card
+    )
+"""
+GRAIN_FACTS: Final = (
+    ("Fact_Application", "application_fact.sql", ID_COLUMN, APPLICATION_KEY_COUNT_SQL),
+    ("Fact_BureauLoan", "bureau_loan_fact.sql", "SK_ID_BUREAU", BUREAU_LOAN_KEY_COUNT_SQL),
+    (
+        "Fact_PreviousApplication",
+        "previous_application_fact.sql",
+        "SK_ID_PREV",
+        PREVIOUS_APPLICATION_KEY_COUNT_SQL,
+    ),
+)
 
 
 def _register_source_views(
@@ -82,10 +193,10 @@ def _register_source_views(
     for table in SOURCE_TABLES:
         path = source_paths[table]
         if not path.is_file():
-            raise FileNotFoundError(f"Silver Parquet for {table} does not exist: {path}")
+            raise FileNotFoundError(f"Source Parquet for {table} does not exist: {path}")
         source_view = SOURCE_VIEWS[table]
         connection.execute(
-            f"CREATE VIEW {source_view} AS SELECT * FROM read_parquet({_sql_literal(str(path))})"
+            f"CREATE VIEW {source_view} AS SELECT * FROM read_parquet({quote_literal(str(path))})"
         )
 
 
@@ -101,6 +212,59 @@ def _validate_unique_source_keys(connection: duckdb.DuckDBPyConnection) -> None:
         ).fetchone()
         if duplicate is not None:
             raise ValueError(f"{table} repeats {key} value {duplicate[0]}")
+
+
+def _validate_feature_columns(connection: duckdb.DuckDBPyConnection) -> None:
+    available = {row[0] for row in connection.execute("DESCRIBE source_features").fetchall()}
+    missing = [column for column in FEATURE_COLUMNS if column not in available]
+    if missing:
+        raise ValueError(f"Feature matrix lacks columns the fact needs: {missing}")
+    duplicate = connection.execute(
+        "SELECT SK_ID_CURR FROM source_features GROUP BY SK_ID_CURR HAVING COUNT(*) > 1 LIMIT 1"
+    ).fetchone()
+    if duplicate is not None:
+        raise ValueError(f"source_features repeats SK_ID_CURR value {duplicate[0]}")
+
+
+def _validate_holdout_coverage(connection: duckdb.DuckDBPyConnection) -> None:
+    duplicate = connection.execute(
+        "SELECT SK_ID_CURR FROM source_holdout_ids GROUP BY SK_ID_CURR HAVING COUNT(*) > 1 LIMIT 1"
+    ).fetchone()
+    if duplicate is not None:
+        raise ValueError(f"Holdout list repeats SK_ID_CURR value {duplicate[0]}")
+    unknown = connection.execute(
+        "SELECT SK_ID_CURR FROM source_holdout_ids "
+        "WHERE SK_ID_CURR NOT IN (SELECT SK_ID_CURR FROM source_application) LIMIT 1"
+    ).fetchone()
+    if unknown is not None:
+        raise ValueError(f"Holdout id {unknown[0]} is not an application")
+
+
+def _validate_no_suspicious_leakage(connection: duckdb.DuckDBPyConnection, path: Path) -> None:
+    suspicious = connection.execute(
+        f"SELECT Feature FROM read_parquet({quote_literal(str(path))}) "
+        "WHERE IsSuspicious = 1 LIMIT 1"
+    ).fetchone()
+    if suspicious is not None:
+        raise ValueError(f"Column {suspicious[0]} exceeds the univariate AUC ceiling")
+
+
+def _register_derived_views(connection: duckdb.DuckDBPyConnection) -> None:
+    connection.execute(
+        f"CREATE VIEW application_ext_source AS {_read_sql('application_ext_source.sql')}"
+    )
+
+
+def _write_independent_facts(
+    connection: duckdb.DuckDBPyConnection, temporary_dir: Path
+) -> dict[str, int]:
+    row_counts: dict[str, int] = {}
+    for table, query in INDEPENDENT_FACT_QUERIES.items():
+        destination = temporary_dir / f"{table}.parquet"
+        _copy_query(connection, query, destination)
+        row_counts[table] = _count_rows(connection, destination)
+    _validate_no_suspicious_leakage(connection, temporary_dir / "Fact_LeakageChecks.parquet")
+    return row_counts
 
 
 def _validate_previous_customer_keys(connection: duckdb.DuckDBPyConnection) -> None:
@@ -130,7 +294,7 @@ def _copy_query(connection: duckdb.DuckDBPyConnection, query: str, destination: 
     destination.parent.mkdir(parents=True, exist_ok=True)
     sql = query.strip().removesuffix(";")
     connection.execute(
-        f"COPY ({sql}) TO {_sql_literal(str(destination))} " "(FORMAT PARQUET, COMPRESSION ZSTD)"
+        f"COPY ({sql}) TO {quote_literal(str(destination))} " "(FORMAT PARQUET, COMPRESSION ZSTD)"
     )
 
 
@@ -143,7 +307,7 @@ def _read_sql(filename: str) -> str:
 
 def _register_customer_dimension(connection: duckdb.DuckDBPyConnection, path: Path) -> None:
     connection.execute(
-        f"CREATE VIEW dim_customer AS SELECT * FROM read_parquet({_sql_literal(str(path))})"
+        f"CREATE VIEW dim_customer AS SELECT * FROM read_parquet({quote_literal(str(path))})"
     )
 
 
@@ -168,7 +332,7 @@ def _write_customer_dimension(connection: duckdb.DuckDBPyConnection, path: Path)
 
 def _count_rows(connection: duckdb.DuckDBPyConnection, path: Path) -> int:
     count = connection.execute(
-        f"SELECT COUNT(*) FROM read_parquet({_sql_literal(str(path))})"
+        f"SELECT COUNT(*) FROM read_parquet({quote_literal(str(path))})"
     ).fetchone()
     if count is None:
         raise ValueError(f"Could not count rows in {path}")
@@ -193,13 +357,13 @@ def _validate_fact_file(
     if row_count != expected_rows:
         raise ValueError(f"{table} has {row_count} rows; expected {expected_rows}")
     duplicate = connection.execute(
-        f'SELECT "{key_column}" FROM read_parquet({_sql_literal(str(path))}) '
+        f'SELECT "{key_column}" FROM read_parquet({quote_literal(str(path))}) '
         f'GROUP BY "{key_column}" HAVING COUNT(*) > 1 LIMIT 1'
     ).fetchone()
     if duplicate is not None:
         raise ValueError(f"{table} repeats {key_column} value {duplicate[0]}")
     null_key = connection.execute(
-        f"SELECT COUNT(*) FROM read_parquet({_sql_literal(str(path))}) "
+        f"SELECT COUNT(*) FROM read_parquet({quote_literal(str(path))}) "
         f'WHERE "{key_column}" IS NULL'
     ).fetchone()
     if null_key is None or null_key[0]:
@@ -209,7 +373,7 @@ def _validate_fact_file(
 
 def _validate_customer_unknown_member(connection: duckdb.DuckDBPyConnection, path: Path) -> None:
     unknown_rows = connection.execute(
-        f"SELECT COUNT(*) FROM read_parquet({_sql_literal(str(path))}) "
+        f"SELECT COUNT(*) FROM read_parquet({quote_literal(str(path))}) "
         f"WHERE CustomerKey = {UNKNOWN_KEY}"
     ).fetchone()
     if unknown_rows is None or unknown_rows[0] != 1:
@@ -221,9 +385,33 @@ def _publish_files(temporary_dir: Path, output_dir: Path) -> None:
         (temporary_dir / f"{table}.parquet").replace(output_dir / f"{table}.parquet")
 
 
+def _validate_grain_facts(
+    connection: duckdb.DuckDBPyConnection,
+    temporary_dir: Path,
+    expected_application_rows: int | None,
+) -> dict[str, int]:
+    application_rows = _expected_union_count(connection, APPLICATION_KEY_COUNT_SQL)
+    if expected_application_rows is not None and application_rows != expected_application_rows:
+        raise ValueError(
+            f"Application source has {application_rows} rows; "
+            f"expected {expected_application_rows}"
+        )
+    return {
+        table: _validate_fact_file(
+            connection,
+            table,
+            temporary_dir / f"{table}.parquet",
+            key_column,
+            _expected_union_count(connection, key_count_sql),
+        )
+        for table, _, key_column, key_count_sql in GRAIN_FACTS
+    }
+
+
 def build_mart(
     source_paths: dict[str, Path],
     output_dir: Path,
+    dashboard_config: DashboardConfig,
     expected_application_rows: int | None = EXPECTED_APPLICATION_ROWS,
 ) -> dict[str, int]:
     """Build the serving mart from the seven Silver Parquet sources.
@@ -243,78 +431,24 @@ def build_mart(
             _register_source_views(connection, source_paths)
             _validate_unique_source_keys(connection)
             _validate_previous_customer_keys(connection)
+            _validate_feature_columns(connection)
+            _validate_holdout_coverage(connection)
+            _register_derived_views(connection)
 
             customer_path = temporary_dir / "Dim_Customer.parquet"
             row_counts["Dim_Customer"] = _write_customer_dimension(connection, customer_path)
             _validate_customer_unknown_member(connection, customer_path)
-            row_counts.update(build_application_dimensions(connection, temporary_dir))
+            row_counts.update(
+                build_application_dimensions(connection, temporary_dir, dashboard_config)
+            )
             _register_category_dimensions(connection)
 
-            for table, filename in (
-                ("Fact_Application", "application_fact.sql"),
-                ("Fact_BureauLoan", "bureau_loan_fact.sql"),
-                ("Fact_PreviousApplication", "previous_application_fact.sql"),
-            ):
+            for table, filename, _, _ in GRAIN_FACTS:
                 _copy_query(connection, _read_sql(filename), temporary_dir / f"{table}.parquet")
-
-            application_rows = _expected_union_count(
-                connection, "SELECT COUNT(*) FROM source_application"
+            row_counts.update(
+                _validate_grain_facts(connection, temporary_dir, expected_application_rows)
             )
-            if (
-                expected_application_rows is not None
-                and application_rows != expected_application_rows
-            ):
-                raise ValueError(
-                    f"Application source has {application_rows} rows; "
-                    f"expected {expected_application_rows}"
-                )
-            row_counts["Fact_Application"] = _validate_fact_file(
-                connection,
-                "Fact_Application",
-                temporary_dir / "Fact_Application.parquet",
-                "SK_ID_CURR",
-                application_rows,
-            )
-
-            bureau_rows = _expected_union_count(
-                connection,
-                """
-                SELECT COUNT(*) FROM (
-                    SELECT SK_ID_BUREAU FROM source_bureau
-                    UNION
-                    SELECT SK_ID_BUREAU FROM source_bureau_balance
-                )
-                """,
-            )
-            row_counts["Fact_BureauLoan"] = _validate_fact_file(
-                connection,
-                "Fact_BureauLoan",
-                temporary_dir / "Fact_BureauLoan.parquet",
-                "SK_ID_BUREAU",
-                bureau_rows,
-            )
-
-            previous_rows = _expected_union_count(
-                connection,
-                """
-                SELECT COUNT(*) FROM (
-                    SELECT SK_ID_PREV FROM source_previous_application
-                    UNION
-                    SELECT SK_ID_PREV FROM source_pos_cash
-                    UNION
-                    SELECT SK_ID_PREV FROM source_installments
-                    UNION
-                    SELECT SK_ID_PREV FROM source_credit_card
-                )
-                """,
-            )
-            row_counts["Fact_PreviousApplication"] = _validate_fact_file(
-                connection,
-                "Fact_PreviousApplication",
-                temporary_dir / "Fact_PreviousApplication.parquet",
-                "SK_ID_PREV",
-                previous_rows,
-            )
+            row_counts.update(_write_independent_facts(connection, temporary_dir))
 
             _publish_files(temporary_dir, output_dir)
         finally:
@@ -327,8 +461,15 @@ def build_mart(
 
 def run() -> dict[str, int]:
     """Build the BI mart from the seven existing Silver Parquet files."""
-    source_paths = {table: silver_path(table) for table in SOURCE_TABLES}
-    return build_mart(source_paths, mart_dir())
+    source_paths = {
+        **{table: silver_path(table) for table in SILVER_SOURCES},
+        HOLDOUT_SOURCE: holdout_ids_path(),
+        FEATURES_SOURCE: features_path(FEATURE_VERSION, FEATURE_CONFIGURATION),
+        "univariate_auc": univariate_auc_path(FEATURE_CONFIGURATION),
+        "feature_iv": feature_iv_path(),
+        "gender_proxy": gender_proxy_path(),
+    }
+    return build_mart(source_paths, mart_dir(), load_dashboard_config())
 
 
 def main() -> None:
