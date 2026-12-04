@@ -176,6 +176,16 @@ def models_dir() -> Path:
     return data_dir() / MODELS_DIR_NAME
 
 
+def oof_predictions_path(version: str, configuration: str) -> Path:
+    """Return the persisted out-of-fold predictions for one model configuration."""
+    return models_dir() / f"oof_predictions_{version}_{configuration}{PARQUET_SUFFIX}"
+
+
+def ablation_results_path(version: str, configuration: str) -> Path:
+    """Return the feature-ablation results for one model configuration."""
+    return models_dir() / f"ablation_{version}_{configuration}{PARQUET_SUFFIX}"
+
+
 def mart_dir() -> Path:
     """Return the directory holding compact serving tables for Power BI."""
     return data_dir() / MART_DIR_NAME

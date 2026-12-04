@@ -46,7 +46,7 @@ Nói cách khác, khung đã dựng xong, việc còn lại là viết phần ru
 | 6 | Tạo đặc trưng | **5** | `make features` | xong |
 | 7 | Lọc đặc trưng và chặn rò rỉ | 6 | `make gates` | xong |
 | 8 | Mô hình mốc | 4 (và file tỷ lệ của Task 6) | `make train` | chưa |
-| 9 | Mô hình chính | **7**, 8 | `make train` | chưa |
+| 9 | Mô hình chính | **7**, 8 | `uv run -m hcr.modeling.train` | CV full/no_ext_source xong; ablation chưa chạy |
 | 10 | Hiệu chỉnh, chọn ngưỡng, quy điểm | 9 | `make train` | chưa |
 | 11 | Đánh giá cuối trên holdout | **10 (đã đóng băng)** | `make evaluate` | chưa |
 | 12 | Kho dữ liệu cho báo cáo | 10 (tạm dùng dự đoán OOF của Task 9) | `make mssql-up`, `make serve` | chưa |
@@ -386,7 +386,7 @@ Lớp phòng thủ quan trọng nhất là kiểm tra AUC từng cột. Một c�
    - tỷ lệ duyệt tại ngưỡng đã chọn;
    - tỷ lệ vỡ nợ trong nhóm được duyệt, so với mức 8,07% chung;
    - bảng 10 nhóm điểm (decile) với tỷ lệ vỡ nợ thực tế từng nhóm.
-4. **Quy ra điểm tín dụng** theo công thức `Điểm = Offset − Factor × ln(p / (1 − p))`, neo 600 điểm, cứ thêm 20 điểm thì odds tốt lên gấp đôi. Chia 5 hạng A–E.
+4. **Quy ra điểm tín dụng** theo công thức `Điểm = Offset + Factor × ln((1 - p) / p)`, neo 600 điểm, cứ thêm 20 điểm thì odds tốt lên gấp đôi. Chia 5 hạng A–E.
 
 **File cần code**
 
