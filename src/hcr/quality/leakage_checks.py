@@ -14,10 +14,13 @@ reach only about 0.70, and the final model is expected between 0.78 and 0.79.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+import numpy as np
+import numpy.typing as npt
 import polars as pl
 from sklearn.metrics import roc_auc_score
 
@@ -38,6 +41,7 @@ logger = logging.getLogger(__name__)
 UNIVARIATE_AUC_CEILING: Final = 0.95
 EXT_SOURCE_COMBINED_REFERENCE: Final = 0.70
 ABLATION_TOP_FEATURES: Final = 5
+ABLATION_AUC_DROP_WARNING: Final = 0.02
 UNIVARIATE_AUC_WARNING: Final = 0.80
 MIN_SCORED_ROWS: Final = 500
 MIN_CLASS_COUNT: Final = 2
@@ -86,6 +90,11 @@ class AblationResult:
     removed_feature: str
     auc_without: float
     auc_delta: float
+    review_required: bool
+
+
+Folds = tuple[tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]], ...]
+AblationEvaluator = Callable[[pl.DataFrame, pl.Series, Folds], tuple[float, ...]]
 
 
 def score_column_univariate(values: pl.Series, labels: pl.Series) -> float:
@@ -221,35 +230,88 @@ def write_score_table(scores: tuple[UnivariateScore, ...], configuration: str) -
 def run_ablation(
     frame: pl.DataFrame,
     labels: pl.Series,
-    top_n: int,
+    feature_importance: dict[str, float],
+    folds: Folds,
+    full_auc: float,
+    evaluate_without_feature: AblationEvaluator,
+    top_n: int = ABLATION_TOP_FEATURES,
 ) -> tuple[AblationResult, ...]:
-    """Retrain without each of the top features in turn and record the AUC.
+    """Retrain without top gain features using the original CV folds.
 
     Catches the case where one feature carries most of the performance, which is
     usually a leak or a label proxy rather than a strong predictor. Results go into
     the result document as a table.
 
     Args:
-        frame: Training feature matrix.
-        labels: TARGET.
-        top_n: How many top-importance features to ablate, 5.
+        frame: Training-only feature matrix without identifiers or labels.
+        labels: Training TARGET aligned with frame.
+        feature_importance: Mean normalized gain importance from the full model.
+        folds: The exact folds used to fit the full model.
+        full_auc: Mean validation AUC of the full model on those folds.
+        evaluate_without_feature: Fits a matrix with the given folds and returns
+            its fold AUCs.
+        top_n: Number of highest-gain features to ablate.
 
     Returns:
-        One result per ablated feature.
+        One result per removed feature, ordered by gain importance.
 
-    TODO:
-        - Rank features by the full model importance first, then ablate the top
-          top_n one at a time. Use gain, not split count: split count favours
-          high-cardinality columns regardless of contribution.
-        - Retrain with the same folds and seed each time, so the AUC difference
-          reflects the removed feature and not a different partition.
-        - Flag any single feature whose removal costs more than about 0.02 AUC as
-          worth investigating, and say so in the returned detail rather than only
-          in a log line.
-        - This is the expensive check, five extra fits. Run it once per accepted
-          model, not on every experiment, and cache against the matrix hash.
+    Raises:
+        ValueError: If labels, folds or importance values are invalid.
     """
-    raise NotImplementedError
+    if len(frame) != len(labels):
+        raise ValueError("Feature and label row counts do not match")
+    if not folds:
+        raise ValueError("Ablation requires at least one cross-validation fold")
+    if top_n < 1:
+        raise ValueError("top_n must be greater than zero")
+    if not 0 <= full_auc <= 1:
+        raise ValueError("full_auc must be between zero and one")
+    if any(not np.isfinite(value) or value < 0 for value in feature_importance.values()):
+        raise ValueError("Feature importance values must be finite and non-negative")
+
+    ranked_features = sorted(
+        (
+            (feature, importance)
+            for feature, importance in feature_importance.items()
+            if feature in frame.columns
+        ),
+        key=lambda item: (-item[1], item[0]),
+    )
+    if not ranked_features:
+        raise ValueError("No ranked feature is present in the training matrix")
+
+    results = []
+    for feature, _ in ranked_features[:top_n]:
+        fold_aucs = evaluate_without_feature(frame.drop(feature), labels, folds)
+        if len(fold_aucs) != len(folds):
+            raise ValueError(
+                f"Ablation evaluator returned {len(fold_aucs)} AUCs for {len(folds)} folds"
+            )
+        auc_without = sum(fold_aucs) / len(fold_aucs)
+        auc_delta = full_auc - auc_without
+        review_required = auc_delta > ABLATION_AUC_DROP_WARNING
+        result = AblationResult(
+            removed_feature=feature,
+            auc_without=auc_without,
+            auc_delta=auc_delta,
+            review_required=review_required,
+        )
+        if review_required:
+            logger.warning(
+                "Removing %s reduced mean AUC by %.4f, above the %.4f review threshold",
+                feature,
+                auc_delta,
+                ABLATION_AUC_DROP_WARNING,
+            )
+        else:
+            logger.info(
+                "Ablation %s: AUC without feature %.4f, delta %.4f",
+                feature,
+                auc_without,
+                auc_delta,
+            )
+        results.append(result)
+    return tuple(results)
 
 
 def run(configuration: str = "full") -> tuple[UnivariateScore, ...]:
