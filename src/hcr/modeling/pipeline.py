@@ -72,18 +72,15 @@ def build_lightgbm_pipeline(params: dict[str, Any]) -> Pipeline:
     cases the absence is informative. An imputer in front of this estimator would
     destroy exactly the signal the choice of estimator was made to capture.
 
+    Native categoricals are passed to this estimator by the fold trainer, and
+    class imbalance is weighted from each fold's training labels.
+
     Args:
-        params: Hyperparameters from configs/model.yml.
+        params: Hyperparameters from configs/model.yml, including fold weighting.
 
     Returns:
         A Pipeline whose only step is the estimator.
 
-    TODO:
-        - Pass categorical features to LightGBM as native categoricals rather than
-          one-hot encoding them, when train.py needs it. One-hot over ORGANIZATION_TYPE
-          at 59 levels fragments the splits.
-        - Set scale_pos_weight per fold with scale_pos_weight_from_labels, from the fold's
-          training labels only, never from the full matrix.
     """
     return Pipeline([(ESTIMATOR_STEP, LGBMClassifier(**params))])
 

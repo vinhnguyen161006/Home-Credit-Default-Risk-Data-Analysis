@@ -292,7 +292,7 @@ Không bảng lịch sử nào nối thẳng vào tờ đơn. Ba bảng ở tầ
 | --- | --- | --- |
 | `pipeline.py` | chỗ trống (*) | Dựng `sklearn.pipeline.Pipeline` cho LightGBM và logistic. Mọi imputer, scaler, encoder nằm trong Pipeline. |
 | `baselines.py` | chỗ trống (*) | Ba mô hình mốc: hằng số theo tỷ lệ nền; logistic chỉ `EXT_SOURCE_*`; logistic với application + tỷ lệ. |
-| `train.py` | chỗ trống (*) | LightGBM CV 5 fold cho hai cấu hình `full` và `no_ext_source`. Báo động rò rỉ nếu AUC vượt 0,85. |
+| `train.py` | thật | LightGBM CV 5 fold, feature selection chỉ fit trên train fold, ghi OOF và importance vào MLflow; báo động rò rỉ nếu AUC vượt 0,85. |
 | `calibrate.py` | chỗ trống | Hiệu chỉnh xác suất bằng isotonic regression trên fold riêng; Brier score và reliability diagram. |
 | `threshold.py` | chỗ trống | Chọn ngưỡng theo chi phí trong `cost.yml`; dựng bảng decile. |
 | `scorecard.py` | chỗ trống | Quy xác suất ra điểm: `Score = Offset − Factor·ln(p/(1−p))`, neo 600, odds nhân đôi mỗi 20 điểm; chia hạng A–E cho `Dim_RiskBand`. |

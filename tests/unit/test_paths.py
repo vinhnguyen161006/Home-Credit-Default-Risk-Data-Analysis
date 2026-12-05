@@ -22,6 +22,8 @@ def test_layer_directories_sit_under_the_data_root() -> None:
     assert paths.silver_path("bureau").parent.parent == data_root
     assert paths.holdout_ids_path().parent == paths.splits_dir()
     assert paths.models_dir().parent == data_root
+    assert paths.oof_predictions_path("v1", "full").parent == paths.models_dir()
+    assert paths.ablation_results_path("v1", "full").parent == paths.models_dir()
 
 
 def test_raw_path_resolves_nested_application_files() -> None:
@@ -87,3 +89,8 @@ def test_quality_paths_sit_under_the_quality_directory() -> None:
     assert paths.univariate_auc_path("full") == paths.quality_dir() / "univariate_auc_full.parquet"
     assert paths.feature_iv_path().parent == paths.quality_dir()
     assert paths.gender_proxy_path().parent == paths.quality_dir()
+
+
+def test_model_result_paths_include_version_and_configuration() -> None:
+    assert paths.oof_predictions_path("v1", "full").name == "oof_predictions_v1_full.parquet"
+    assert paths.ablation_results_path("v1", "full").name == "ablation_v1_full.parquet"
