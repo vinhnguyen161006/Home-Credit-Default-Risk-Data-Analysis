@@ -45,7 +45,7 @@ Nói cách khác, khung đã dựng xong, việc còn lại là viết phần ru
 | 5 | Tách holdout | 4 | `make split` | xong |
 | 6 | Tạo đặc trưng | **5** | `make features` | xong |
 | 7 | Lọc đặc trưng và chặn rò rỉ | 6 | `make gates` | xong |
-| 8 | Mô hình mốc | 4 (và file tỷ lệ của Task 6) | `make train` | chưa |
+| 8 | Mô hình mốc | 4 (và file tỷ lệ của Task 6) | `make baselines` | xong |
 | 9 | Mô hình chính | **7**, 8 | `uv run -m hcr.modeling.train` | CV full/no_ext_source xong; ablation chưa chạy |
 | 10 | Hiệu chỉnh, chọn ngưỡng, quy điểm | 9 | `make train` | chưa |
 | 11 | Đánh giá cuối trên holdout | **10 (đã đóng băng)** | `make evaluate` | chưa |
@@ -333,6 +333,16 @@ Lớp phòng thủ quan trọng nhất là kiểm tra AUC từng cột. Một c�
 | `tests/unit/test_metrics.py` | **tạo mới**: kiểm tra chỉ số và khoảng tin cậy trên ví dụ tính tay được |
 
 **Xong khi:** MLflow có 3 lần chạy với AUC gần các giá trị trong bảng, mỗi số kèm khoảng tin cậy.
+
+**Kết quả (06/12/2026).** `make baselines` chạy trên 246.009 hồ sơ train, CV 5 fold, ghi 3 run vào MLflow. Cả ba nằm trong dung sai 0,03 so với giá trị kỳ vọng:
+
+| # | Mô hình | AUC (95% CI) |
+| --- | --- | --- |
+| 0 | Hằng số theo tỷ lệ nền | 0,500 (0,496–0,504) |
+| 1 | Logistic chỉ `EXT_SOURCE_1/2/3` | 0,722 (0,718–0,727) |
+| 2 | Logistic application + tỷ lệ | 0,748 (0,744–0,752) |
+
+Đoán tất cả 0 đạt accuracy 0,9193, khớp mốc tham chiếu, nên accuracy không được dùng làm chỉ số. Đã viết thêm `decile_lift`, `calibration_gap` (`metrics.py`) và `bootstrap_auc_interval` (`confidence.py`), kèm test.
 
 ---
 

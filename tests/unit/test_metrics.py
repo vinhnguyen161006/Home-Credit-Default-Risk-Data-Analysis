@@ -7,15 +7,17 @@ by agreeing with itself.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from conftest import ScoredCase
 from hcr.evaluation.confidence import (
     auc_interval,
+    bootstrap_auc_interval,
     format_auc_with_interval,
     hanley_mcneil_standard_error,
 )
-from hcr.evaluation.metrics import MetricSet, compute_metrics
+from hcr.evaluation.metrics import MetricSet, calibration_gap, compute_metrics, decile_lift
 
 HOLDOUT_POSITIVES: int = 4964
 HOLDOUT_NEGATIVES: int = 56538
@@ -27,6 +29,15 @@ REFERENCE_STANDARD_ERRORS: tuple[tuple[int, int, float], ...] = (
 )
 SEPARABLE_BRIER: float = 0.0305
 PRECISION_DIGITS: int = 4
+LIFT_PROBABILITIES: tuple[float, ...] = (0.9, 0.1, 0.8, 0.2, 0.7, 0.3)
+LIFT_LABELS: tuple[int, ...] = (1, 0, 1, 0, 0, 0)
+LIFT_DECILES: int = 2
+LIFT_EXPECTED_RATES: tuple[float, ...] = (2 / 3, 0.0)
+GAP_PROBABILITIES: tuple[float, ...] = (0.2, 0.4)
+GAP_LABELS: tuple[int, ...] = (0, 1)
+GAP_EXPECTED: float = -0.2
+BOOTSTRAP_RESAMPLES: int = 200
+BOOTSTRAP_SEED: int = 42
 
 
 def test_metrics_auc_matches_hand_worked_partial_case(
@@ -137,3 +148,67 @@ def test_format_auc_with_interval_uses_three_decimals() -> None:
     interval = auc_interval(HOLDOUT_AUC, HOLDOUT_POSITIVES, HOLDOUT_NEGATIVES)
 
     assert format_auc_with_interval(interval) == "0.780 (95% CI 0.772 to 0.788)"
+
+
+def test_decile_lift_puts_riskiest_group_first() -> None:
+    rates = decile_lift(np.array(LIFT_PROBABILITIES), np.array(LIFT_LABELS), deciles=LIFT_DECILES)
+    assert rates == pytest.approx(LIFT_EXPECTED_RATES)
+
+
+def test_decile_lift_returns_one_rate_per_decile(
+    predictions_and_labels: dict[str, ScoredCase],
+) -> None:
+    case = predictions_and_labels["miscalibrated"]
+    assert decile_lift(case.probabilities, case.labels).shape == (10,)
+
+
+def test_decile_lift_rejects_fewer_rows_than_deciles() -> None:
+    with pytest.raises(ValueError, match="rows"):
+        decile_lift(np.array(GAP_PROBABILITIES), np.array(GAP_LABELS))
+
+
+def test_calibration_gap_matches_hand_calculation() -> None:
+    gap = calibration_gap(np.array(GAP_PROBABILITIES), np.array(GAP_LABELS))
+    assert gap == pytest.approx(GAP_EXPECTED)
+
+
+def test_calibration_gap_is_positive_when_risk_is_overstated(
+    predictions_and_labels: dict[str, ScoredCase],
+) -> None:
+    case = predictions_and_labels["miscalibrated"]
+    assert calibration_gap(case.probabilities, case.labels) > 0
+
+
+def test_bootstrap_interval_is_reproducible_under_one_seed(
+    predictions_and_labels: dict[str, ScoredCase],
+) -> None:
+    case = predictions_and_labels["miscalibrated"]
+    first = bootstrap_auc_interval(
+        case.probabilities, case.labels, BOOTSTRAP_RESAMPLES, BOOTSTRAP_SEED
+    )
+    second = bootstrap_auc_interval(
+        case.probabilities, case.labels, BOOTSTRAP_RESAMPLES, BOOTSTRAP_SEED
+    )
+    assert first == second
+
+
+def test_bootstrap_interval_contains_the_point_estimate(
+    predictions_and_labels: dict[str, ScoredCase],
+) -> None:
+    case = predictions_and_labels["miscalibrated"]
+    interval = bootstrap_auc_interval(
+        case.probabilities, case.labels, BOOTSTRAP_RESAMPLES, BOOTSTRAP_SEED
+    )
+    assert interval.method == "bootstrap"
+    assert interval.lower <= interval.auc <= interval.upper
+
+
+def test_bootstrap_interval_keeps_class_counts_in_every_resample(
+    predictions_and_labels: dict[str, ScoredCase],
+) -> None:
+    case = predictions_and_labels["separable"]
+    interval = bootstrap_auc_interval(
+        case.probabilities, case.labels, BOOTSTRAP_RESAMPLES, BOOTSTRAP_SEED
+    )
+    assert (interval.lower, interval.upper) == (1.0, 1.0)
+    assert (interval.positives, interval.negatives) == (2, 3)
