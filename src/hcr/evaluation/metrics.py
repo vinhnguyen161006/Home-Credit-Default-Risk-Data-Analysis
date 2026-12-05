@@ -16,12 +16,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
+import numpy as np
 from sklearn.metrics import average_precision_score, brier_score_loss, log_loss, roc_auc_score
 
 from hcr.evaluation.confidence import auc_interval
 
 if TYPE_CHECKING:
-    import numpy as np
     import numpy.typing as npt
 
 ACCURACY_OF_ALL_ZEROS: Final = 0.9193
@@ -103,8 +103,16 @@ def decile_lift(
         - Rank descending so decile 1 is the riskiest, matching the report.
         - Return the rates only; the full table with cumulative shares belongs to
           modeling.threshold, which owns the decile acceptance condition.
+
+    Raises:
+        ValueError: If there are fewer rows than deciles, which would leave a decile
+            empty and its rate undefined.
     """
-    raise NotImplementedError
+    if labels.size < deciles:
+        raise ValueError(f"Need at least {deciles} rows for {deciles} deciles, got {labels.size}")
+    riskiest_first = np.argsort(-probabilities, kind="stable")
+    groups = np.array_split(labels[riskiest_first], deciles)
+    return np.array([float(group.mean()) for group in groups])
 
 
 def calibration_gap(probabilities: npt.NDArray[np.float64], labels: npt.NDArray[np.int64]) -> float:
@@ -120,4 +128,4 @@ def calibration_gap(probabilities: npt.NDArray[np.float64], labels: npt.NDArray[
           between computation and presentation is how a 0.07 ends up labelled as
           7 percentage points.
     """
-    raise NotImplementedError
+    return float(probabilities.mean() - labels.mean())
