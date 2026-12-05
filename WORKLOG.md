@@ -46,7 +46,7 @@ Nói cách khác, khung đã dựng xong, việc còn lại là viết phần ru
 | 6 | Tạo đặc trưng | **5** | `make features` | xong |
 | 7 | Lọc đặc trưng và chặn rò rỉ | 6 | `make gates` | xong |
 | 8 | Mô hình mốc | 4 (và file tỷ lệ của Task 6) | `make baselines` | xong |
-| 9 | Mô hình chính | **7**, 8 | `uv run -m hcr.modeling.train` | CV full/no_ext_source xong; ablation chưa chạy |
+| 9 | Mô hình chính | **7**, 8 | `uv run -m hcr.modeling.train` | xong |
 | 10 | Hiệu chỉnh, chọn ngưỡng, quy điểm | 9 | `make train` | chưa |
 | 11 | Đánh giá cuối trên holdout | **10 (đã đóng băng)** | `make evaluate` | chưa |
 | 12 | Kho dữ liệu cho báo cáo | 10 (tạm dùng dự đoán OOF của Task 9) | `make mssql-up`, `make serve` | chưa |
@@ -376,6 +376,29 @@ Lớp phòng thủ quan trọng nhất là kiểm tra AUC từng cột. Một c�
 - Đã có bảng kết quả bỏ đặc trưng.
 
 > 🛑 **AUC trên 0,85 là dấu hiệu rò rỉ, không phải kết quả tốt.** Dừng lại và điều tra trước khi làm tiếp.
+
+**Kết quả (06/12/2026).** `uv run -m hcr.modeling.train` chạy trên 246.009 hồ sơ train, CV 5 fold phân tầng, cả hai run có verdict `passed`. Dự đoán OOF ghi ra `data/models/oof_predictions_v1_<cấu hình>.parquet`.
+
+| Cấu hình | AUC CV trung bình | AUC OOF (95% CI) | Chênh lệch giữa các fold | Brier OOF | PR-AUC OOF |
+| --- | --- | --- | --- | --- | --- |
+| `full` | 0,7908 | 0,7907 (0,7869–0,7946) | 0,0039 | 0,1608 | 0,2844 |
+| `no_ext_source` | 0,7667 | 0,7667 (0,7627–0,7706) | 0,0074 | 0,1695 | 0,2500 |
+
+`full` hơn `no_ext_source` 0,0241 AUC. Brier còn cao vì chưa hiệu chỉnh (`scale_pos_weight`); Task 10 xử lý.
+
+Kiểm định bỏ đặc trưng trên `full` (cùng fold, cùng seed), ghi ra `data/models/ablation_v1_full.parquet`:
+
+| Đặc trưng bị bỏ | AUC khi bỏ | AUC giảm |
+| --- | --- | --- |
+| `EXT_SOURCE_2` | 0,7800 | 0,0108 |
+| `EXT_SOURCE_3` | 0,7843 | 0,0065 |
+| `ORGANIZATION_TYPE` | 0,7913 | −0,0005 |
+| `EXT_SOURCE_1` | 0,7873 | 0,0035 |
+| `APP_CREDIT_ANNUITY_RATIO` | 0,7885 | 0,0023 |
+
+Không đặc trưng nào làm AUC sụt quá 0,02, nên không có cột nào gánh hiệu năng. Không AUC nào vượt 0,85.
+
+Hai điểm lệch so với mục tiêu, đều nằm trong khoảng chấp nhận 0,74–0,80: `full` cao hơn cận trên 0,79 khoảng 0,001; `no_ext_source` đạt 0,767, cao hơn mức kỳ vọng ~0,74 khoảng 0,027. Gate AUC đơn biến của Task 7 (cao nhất 0,66 ở `no_ext_source`) và bảng bỏ đặc trưng không cho thấy dấu hiệu rò rỉ; holdout ở Task 11 là phép kiểm cuối.
 
 ---
 
