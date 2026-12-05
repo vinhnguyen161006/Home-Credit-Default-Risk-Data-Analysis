@@ -317,7 +317,7 @@ def cross_validate(configuration: str) -> TrainingResult:
     feature_spec = load_feature_spec()
     split = load_training_split(configuration)
     folds = stratified_folds(split.labels, model_config.n_splits, model_config.random_seed)
-    outcome = _evaluate_folds(
+    outcome = evaluate_folds(
         split.features,
         split.labels,
         folds,
@@ -422,7 +422,7 @@ def run() -> tuple[TrainingResult, TrainingResult]:
         labels: pl.Series,
         shared_folds: Folds,
     ) -> tuple[float, ...]:
-        outcome = _evaluate_folds(
+        outcome = evaluate_folds(
             features,
             labels,
             shared_folds,
@@ -464,7 +464,7 @@ def _to_lightgbm_frame(frame: pl.DataFrame) -> pd.DataFrame:
     return frame.to_pandas()
 
 
-def _evaluate_folds(
+def evaluate_folds(
     features: pl.DataFrame,
     labels: pl.Series,
     folds: Folds,
