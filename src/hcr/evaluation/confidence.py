@@ -21,12 +21,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
+import numpy as np
+import numpy.typing as npt
+from sklearn.metrics import roc_auc_score
+
 CONFIDENCE_LEVEL: Final = 0.95
 Z_SCORE_95: Final = 1.959964
 BOOTSTRAP_RESAMPLES: Final = 2000
 AUC_LOWER_BOUND: Final = 0.0
 AUC_UPPER_BOUND: Final = 1.0
 AUC_DECIMAL_PLACES: Final = 3
+PERCENT: Final = 100.0
 
 
 @dataclass(frozen=True)
@@ -114,8 +119,8 @@ def auc_interval(auc: float, positives: int, negatives: int) -> AucInterval:
 
 
 def bootstrap_auc_interval(
-    probabilities: object,
-    labels: object,
+    probabilities: npt.NDArray[np.float64],
+    labels: npt.NDArray[np.int_],
     resamples: int,
     seed: int,
 ) -> AucInterval:
@@ -135,8 +140,39 @@ def bootstrap_auc_interval(
           AUC separately. Two overlapping intervals do not establish that two models
           are indistinguishable when the estimates are correlated, and the paired
           interval answers the question that was actually asked.
+
+    Raises:
+        ValueError: If either class is empty, since no resample could then be scored.
     """
-    raise NotImplementedError
+    positive_positions = np.flatnonzero(labels == 1)
+    negative_positions = np.flatnonzero(labels == 0)
+    positives, negatives = positive_positions.size, negative_positions.size
+    if positives == 0 or negatives == 0:
+        raise ValueError(
+            f"Both classes need at least one case, got {positives} positives "
+            f"and {negatives} negatives"
+        )
+    rng = np.random.default_rng(seed)
+    resampled_aucs = np.empty(resamples)
+    for index in range(resamples):
+        positions = np.concatenate(
+            (
+                rng.choice(positive_positions, size=positives, replace=True),
+                rng.choice(negative_positions, size=negatives, replace=True),
+            )
+        )
+        resampled_aucs[index] = roc_auc_score(labels[positions], probabilities[positions])
+    tail_percent = (1 - CONFIDENCE_LEVEL) / 2 * PERCENT
+    lower, upper = np.percentile(resampled_aucs, (tail_percent, PERCENT - tail_percent))
+    return AucInterval(
+        auc=float(roc_auc_score(labels, probabilities)),
+        standard_error=float(resampled_aucs.std(ddof=1)),
+        lower=float(lower),
+        upper=float(upper),
+        method="bootstrap",
+        positives=positives,
+        negatives=negatives,
+    )
 
 
 def format_auc_with_interval(interval: AucInterval) -> str:
