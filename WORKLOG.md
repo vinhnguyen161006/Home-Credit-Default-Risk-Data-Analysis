@@ -371,13 +371,15 @@ Lớp phòng thủ quan trọng nhất là kiểm tra AUC từng cột. Một c�
 
 ### Task 10 — Hiệu chỉnh xác suất, chọn ngưỡng, quy ra điểm tín dụng
 
-**Lệnh:** `make train`
+**Lệnh:** `make task10` nếu đã có OOF Task 9; `make train` nếu cần chạy Task 9 trước.
 
 **Mục đích.** Mô hình chính xếp hạng tốt, nhưng con số xác suất nó đưa ra thường lệch cao vì đã dùng `scale_pos_weight`. Muốn ra quyết định cho vay thì xác suất phải đúng thang đo. Task này làm ba việc: chỉnh xác suất cho khớp thực tế, chọn ngưỡng duyệt hay từ chối dựa trên tiền, và đổi xác suất thành điểm tín dụng dễ hiểu.
 
 **Cần làm**
 1. **Hiệu chỉnh** bằng isotonic regression, học trên một fold riêng mà mô hình chưa học. Kiểm tra bằng Brier score và reliability diagram (biểu đồ so xác suất dự báo với tỷ lệ vỡ nợ thật).
-   - AUC không đổi sau hiệu chỉnh, vì thứ tự xếp hạng không đổi. **Đừng dùng AUC để đánh giá hiệu chỉnh.**
+   - Không chạy lại CV: fit một estimator cuối cho mỗi cấu hình trên phần train của fold hiệu chỉnh, dùng median `best_iteration` từ MLflow Task 9. Lưu classifier đã hiệu chỉnh cùng schema cột/category để Task 11 chấm holdout.
+   - Đánh giá Brier và reliability trên các hàng OOF ngoài fold hiệu chỉnh; không đánh giá trên chính hàng đã dùng fit calibrator.
+   - AUC thường gần như không đổi; isotonic có thể tạo điểm bằng nhau nên AUC thực nghiệm thay đổi rất nhỏ. **Đừng dùng AUC để đánh giá hiệu chỉnh.**
 2. **Chọn ngưỡng theo chi phí**, không dùng 0,5:
    - Từ chối nhầm một người tốt: mất `AMT_CREDIT × biên lợi nhuận` (giả định 0,15).
    - Duyệt nhầm một người vỡ nợ: mất `AMT_CREDIT × tỷ lệ tổn thất` (giả định 0,60).
@@ -393,6 +395,7 @@ Lớp phòng thủ quan trọng nhất là kiểm tra AUC từng cột. Một c�
 | File | Viết gì |
 | --- | --- |
 | `src/hcr/modeling/calibrate.py` | hiệu chỉnh isotonic, Brier trước và sau, dữ liệu cho reliability diagram |
+| `data/models/calibrated_model_v1_*.joblib` | estimator đã hiệu chỉnh và schema inference cho Task 11 |
 | `src/hcr/modeling/threshold.py` | đường chi phí theo ngưỡng, ngưỡng tối ưu, bảng decile |
 | `src/hcr/modeling/scorecard.py` | đổi xác suất sang điểm, chia hạng A–E |
 | `configs/cost.yml` | biên lợi nhuận, tỷ lệ tổn thất, dải tìm ngưỡng |

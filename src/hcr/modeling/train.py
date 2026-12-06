@@ -54,6 +54,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
+    from sklearn.pipeline import Pipeline
+
     from hcr.config import ModelConfig
     from hcr.quality.leakage_checks import AblationResult
 
@@ -306,6 +308,72 @@ def train_single_fold(
         fold_result.best_iteration,
     )
     return fold_result, valid_probabilities, feature_importance
+
+
+def fit_final_estimator(
+    features: pl.DataFrame,
+    labels: pl.Series,
+    *,
+    model_config: ModelConfig,
+    selection_settings: Mapping[str, object],
+    n_estimators: int,
+) -> tuple[Pipeline, tuple[str, ...], dict[str, tuple[str, ...]]]:
+    """Fit the frozen base estimator and retain its selected feature schema.
+
+    The caller supplies only non-calibration training rows. The number of boosting
+    iterations comes from the successful Task 9 folds, so this final fit does not
+    require another validation run.
+    """
+    if len(features) != len(labels) or not len(features):
+        raise ValueError("Final model features and labels must have equal non-zero row counts")
+    if n_estimators < 1:
+        raise ValueError("Final model requires a positive boosting iteration count")
+
+    selected, _ = apply_selection(
+        features,
+        seed=model_config.random_seed,
+        max_null_fraction=_numeric_setting(selection_settings, "max_null_fraction"),
+        drop_constant_columns=_boolean_setting(selection_settings, "drop_constant_columns"),
+        max_absolute_correlation=_numeric_setting(selection_settings, "max_absolute_correlation"),
+        correlation_sample_rows=_integer_setting(selection_settings, "correlation_sample_rows"),
+    )
+    if not selected.columns:
+        raise ValueError("Feature selection removed every column before final fitting")
+
+    train_frame = _to_lightgbm_frame(selected)
+    categories: dict[str, tuple[str, ...]] = {}
+    for column in categorical_columns(selected.schema):
+        category_values = tuple(
+            str(value) for value in pd.Index(train_frame[column].dropna().unique())
+        )
+        if not category_values:
+            raise ValueError(f"Categorical feature {column} has no training categories")
+        categories[column] = category_values
+        train_frame[column] = pd.Categorical(train_frame[column], categories=category_values)
+
+    parameters = _lightgbm_parameters(model_config)
+    parameters["n_estimators"] = n_estimators
+    parameters["scale_pos_weight"] = scale_pos_weight_from_labels(labels)
+    model = build_lightgbm_pipeline(cast(dict[str, Any], parameters))
+    model.fit(train_frame, labels.cast(pl.Int64).to_numpy())
+    return model, tuple(selected.columns), categories
+
+
+def prepare_lightgbm_frame(
+    features: pl.DataFrame,
+    feature_columns: tuple[str, ...],
+    categorical_categories: Mapping[str, tuple[str, ...]],
+) -> pd.DataFrame:
+    """Prepare inference features with the final model's exact column/category schema."""
+    missing_columns = set(feature_columns).difference(features.columns)
+    if missing_columns:
+        raise ValueError(f"Inference features lack selected columns: {sorted(missing_columns)}")
+    frame = _to_lightgbm_frame(features.select(feature_columns))
+    for column, categories in categorical_categories.items():
+        if column not in frame.columns:
+            raise ValueError(f"Categorical schema references absent feature {column}")
+        frame[column] = pd.Categorical(frame[column], categories=categories)
+    return frame
 
 
 def cross_validate(configuration: str) -> TrainingResult:
