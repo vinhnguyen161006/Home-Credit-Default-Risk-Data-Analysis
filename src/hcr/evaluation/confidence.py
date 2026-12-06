@@ -23,6 +23,7 @@ from typing import Final
 
 import numpy as np
 import numpy.typing as npt
+from scipy.stats import rankdata
 from sklearn.metrics import roc_auc_score
 
 CONFIDENCE_LEVEL: Final = 0.95
@@ -161,7 +162,7 @@ def bootstrap_auc_interval(
                 rng.choice(negative_positions, size=negatives, replace=True),
             )
         )
-        resampled_aucs[index] = roc_auc_score(labels[positions], probabilities[positions])
+        resampled_aucs[index] = _rank_auc(probabilities[positions], positives)
     tail_percent = (1 - CONFIDENCE_LEVEL) / 2 * PERCENT
     lower, upper = np.percentile(resampled_aucs, (tail_percent, PERCENT - tail_percent))
     return AucInterval(
@@ -173,6 +174,13 @@ def bootstrap_auc_interval(
         positives=positives,
         negatives=negatives,
     )
+
+
+def _rank_auc(scores_positives_first: npt.NDArray[np.float64], positives: int) -> float:
+    ranks = rankdata(scores_positives_first)
+    negatives = scores_positives_first.size - positives
+    rank_sum = float(ranks[:positives].sum())
+    return (rank_sum - positives * (positives + 1) / 2) / (positives * negatives)
 
 
 def format_auc_with_interval(interval: AucInterval) -> str:

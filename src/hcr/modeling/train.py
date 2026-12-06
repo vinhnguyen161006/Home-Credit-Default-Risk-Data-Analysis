@@ -33,6 +33,7 @@ from hcr.config import (
 from hcr.evaluation.metrics import MetricSet, compute_metrics
 from hcr.features.build import CONFIGURATIONS
 from hcr.features.select import apply_selection
+from hcr.modeling.frozen import to_lightgbm_frame
 from hcr.modeling.pipeline import (
     ESTIMATOR_STEP,
     build_lightgbm_pipeline,
@@ -256,8 +257,8 @@ def train_single_fold(
     if early_stopping_rounds < 1:
         raise ValueError("early_stopping_rounds must be greater than zero")
 
-    train_x = _to_lightgbm_frame(train_frame)
-    valid_x = _to_lightgbm_frame(valid_frame)
+    train_x = to_lightgbm_frame(train_frame)
+    valid_x = to_lightgbm_frame(valid_frame)
     for column in categorical_columns(train_frame.schema):
         categories = pd.Index(train_x[column].dropna().unique())
         train_x[column] = pd.Categorical(train_x[column], categories=categories)
@@ -455,13 +456,6 @@ def main() -> None:
     except LeakageAlarmError as error:
         logger.exception("Training stopped by the leakage alarm")
         raise SystemExit(1) from error
-
-
-def _to_lightgbm_frame(frame: pl.DataFrame) -> pd.DataFrame:
-    boolean_columns = [column for column, dtype in frame.schema.items() if dtype == pl.Boolean]
-    if boolean_columns:
-        frame = frame.with_columns(pl.col(boolean_columns).cast(pl.Float64))
-    return frame.to_pandas()
 
 
 def evaluate_folds(
