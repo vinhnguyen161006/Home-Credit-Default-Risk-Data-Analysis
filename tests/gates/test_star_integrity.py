@@ -26,6 +26,7 @@ from hcr.serving.dimensions import DIMENSION_SPECS, FIXED_BAND_TABLES
 from hcr.serving.load_sqlserver import (
     FOREIGN_KEYS,
     PRIMARY_KEYS,
+    STAGING_PREFIX,
     LoadError,
     _parquet_schema,
     _sql_server_type,
@@ -240,6 +241,14 @@ def _connect_or_skip() -> pyodbc.Connection:
         pytest.skip(f"SQL Server is not reachable: {error}")
 
 
+def _drop_staging_tables(connection: pyodbc.Connection) -> None:
+    """Remove the empty staging tables a deliberately failed load leaves behind."""
+    cursor = connection.cursor()
+    for table in MART_TABLES:
+        cursor.execute(f"DROP TABLE IF EXISTS dbo.[{STAGING_PREFIX}{table}]")
+    connection.commit()
+
+
 def _row_count(connection: pyodbc.Connection, table: str) -> int:
     cursor = connection.cursor()
     cursor.execute(f"SELECT COUNT(*) FROM dbo.{table}")
@@ -267,6 +276,7 @@ def test_target_table_is_never_partially_loaded(monkeypatch: pytest.MonkeyPatch)
         load_sqlserver.run()
 
     assert _row_count(connection, "Fact_Application") == before
+    _drop_staging_tables(connection)
     connection.close()
 
 
