@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import polars as pl
 import pytest
 
+from hcr.config import load_feature_spec, load_model_config
 from hcr.modeling import train
 from hcr.quality.leakage_checks import run_ablation
 
@@ -103,6 +105,45 @@ def test_train_single_fold_fits_categorical_features_and_returns_probabilities()
     assert np.isfinite(probabilities).all()
     assert set(importance) == set(frame.columns)
     assert sum(importance.values()) == pytest.approx(1.0)
+
+
+def test_final_estimator_preserves_categorical_schema_for_inference() -> None:
+    labels = pl.Series("TARGET", [int(index % 4 == 0) for index in range(80)])
+    features = pl.DataFrame(
+        {
+            "NUMERIC_FEATURE": [float(index) for index in range(80)],
+            "CATEGORY_FEATURE": ["A" if index % 3 else "B" for index in range(80)],
+        }
+    )
+    model_config = replace(
+        load_model_config(),
+        lightgbm_params={
+            "objective": "binary",
+            "metric": "auc",
+            "n_estimators": 10,
+            "num_leaves": 3,
+            "min_child_samples": 2,
+            "min_child_weight": 0.0,
+            "verbosity": -1,
+            "n_jobs": 1,
+        },
+    )
+
+    estimator, feature_columns, categorical_categories = train.fit_final_estimator(
+        features,
+        labels,
+        model_config=model_config,
+        selection_settings=load_feature_spec().selection,
+        n_estimators=10,
+    )
+    inference_frame = train.prepare_lightgbm_frame(
+        features.slice(0, 10),
+        feature_columns,
+        categorical_categories,
+    )
+
+    assert categorical_categories == {"CATEGORY_FEATURE": ("B", "A")}
+    assert estimator.predict_proba(inference_frame).shape == (10, 2)
 
 
 def test_run_ablation_uses_gain_ranked_features_and_the_same_folds() -> None:

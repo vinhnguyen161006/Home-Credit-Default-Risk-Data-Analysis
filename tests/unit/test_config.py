@@ -93,6 +93,18 @@ def test_model_config_exposes_the_three_baseline_references() -> None:
     assert baselines.ext_source_features == ("EXT_SOURCE_1", "EXT_SOURCE_2", "EXT_SOURCE_3")
 
 
+def test_model_config_rejects_missing_intermediate_score_band_bound(
+    tmp_path: Path,
+) -> None:
+    def remove_intermediate_bound(data: dict[str, Any]) -> None:
+        data["scorecard"]["bands"][1]["min_score"] = None
+
+    modified = _write_modified_config(tmp_path, "model.yml", remove_intermediate_bound)
+
+    with pytest.raises(config.ConfigError, match="every scorecard band must have a lower bound"):
+        config.load_model_config(modified)
+
+
 def test_require_keys_lists_every_missing_key() -> None:
     with pytest.raises(config.ConfigError, match="alpha, gamma"):
         config.require_keys({"beta": 1}, ("alpha", "beta", "gamma"), Path("example.yml"))
