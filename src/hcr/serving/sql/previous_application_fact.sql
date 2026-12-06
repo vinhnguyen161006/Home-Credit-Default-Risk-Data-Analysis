@@ -96,3 +96,4 @@ LEFT JOIN credit_card_by_contract
     ON previous_keys.SK_ID_PREV = credit_card_by_contract.SK_ID_PREV
 LEFT JOIN dim_customer
     ON previous_keys.SK_ID_CURR = dim_customer.SK_ID_CURR
+ORDER BY previous_keys.SK_ID_PREV

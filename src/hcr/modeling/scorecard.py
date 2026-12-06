@@ -195,6 +195,25 @@ def build_risk_band_dimension() -> tuple[RiskBand, ...]:
     return tuple(bands)
 
 
+def score_probabilities(
+    probabilities: npt.NDArray[np.float64],
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
+    """Return the configured credit score and risk band key for each probability.
+
+    Shared by the scored OOF file and the holdout scoring step, so training and holdout
+    rows in Fact_Application use one scale and one set of band boundaries.
+    """
+    scorecard_config = load_model_config().scorecard
+    parameters = derive_parameters(
+        anchor_score=scorecard_config.anchor_score,
+        anchor_odds=scorecard_config.anchor_odds,
+        points_to_double=scorecard_config.points_to_double_odds,
+    )
+    scores = probability_to_score(probabilities, parameters)
+    keys = assign_bands(scores, build_risk_band_dimension())
+    return scores.astype(np.int64), np.asarray(keys, dtype=np.int64)
+
+
 def run(configuration: str = "full") -> tuple[RiskBand, ...]:
     """Write a separate scored OOF artifact for downstream serving joins."""
     source_path = calibrated_oof_path(FEATURE_VERSION, configuration)
@@ -210,17 +229,10 @@ def run(configuration: str = "full") -> tuple[RiskBand, ...]:
     if predictions.get_column(ID_COLUMN).n_unique() != predictions.height:
         raise ValueError("Calibrated OOF predictions contain duplicate identifiers")
 
-    model_config = load_model_config()
-    scorecard_config = model_config.scorecard
-    parameters = derive_parameters(
-        anchor_score=scorecard_config.anchor_score,
-        anchor_odds=scorecard_config.anchor_odds,
-        points_to_double=scorecard_config.points_to_double_odds,
-    )
+    scorecard_config = load_model_config().scorecard
     probabilities = predictions.get_column(CALIBRATED_PROBABILITY_COLUMN).to_numpy()
-    scores = probability_to_score(probabilities, parameters)
+    scores, risk_band_keys = score_probabilities(probabilities)
     bands = build_risk_band_dimension()
-    risk_band_keys = assign_bands(scores, bands)
     scored = predictions.with_columns(
         pl.col(CALIBRATED_PROBABILITY_COLUMN).alias("PD_Predicted"),
         pl.Series("CreditScore", scores.astype(np.int64)),

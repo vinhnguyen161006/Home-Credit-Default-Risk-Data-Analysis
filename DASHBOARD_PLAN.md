@@ -2,6 +2,8 @@
 
 Bản này rút gọn từ bản kế hoạch đầy đủ ban đầu (9 trang, khoảng 60 hạng mục) xuống 8 trang và khoảng 45 hạng mục, trong đó khoảng 10 hạng mục là tùy chọn. Mục tiêu là giữ đúng điểm tạo khác biệt cho đồ án, bỏ những phần tốn công mà ít cộng điểm.
 
+Sau đợt rà soát so với các dự án Home Credit tương tự (mục 12), kế hoạch thêm khoảng 15 hạng mục, chủ yếu ở trang 1, 2 và 3, nâng tổng lên khoảng 60. Phần thêm tập trung vào nhóm tín hiệu mạnh mà bản đầu còn mỏng: lịch sử tín dụng, tỷ lệ của đơn hiện tại, việc làm và các cặp biến tương tác.
+
 ## 1. Điểm nhấn của dashboard
 
 Phần lớn dự án Home Credit chỉ dừng ở "tỷ lệ vỡ nợ theo nhóm nhân khẩu". Dashboard này đi hết một chuỗi liền mạch:
@@ -16,6 +18,7 @@ Phần lớn dự án Home Credit chỉ dừng ở "tỷ lệ vỡ nợ theo nh�
 | --- | --- | --- | --- |
 | 1 | Danh mục (kèm thẻ KPI tổng quan) | Đang cho vay những ai, rủi ro dồn vào đâu? | Không |
 | 2 | Yếu tố rủi ro | Nhóm nào vỡ nợ nhiều hơn? | Không |
+| 2b | Bối cảnh hồ sơ (Applicant Context) | Gia đình, vòng xã hội, số lần truy vấn và thời điểm nộp đơn có đi kèm rủi ro không? | Không |
 | 3 | Lịch sử tín dụng | Hành vi trả nợ cũ có báo trước vỡ nợ không? | Không |
 | 4 | Chất lượng mô hình | Mô hình xếp hạng và ước lượng xác suất tốt đến đâu? | Có |
 | 5 | Ngưỡng quyết định | Nên duyệt đến đâu nếu có chi phí? | Có |
@@ -43,6 +46,9 @@ Nguyên tắc: thêm cột vào `Fact_Application` thay vì tạo bảng 1:1, gi
 | A8 | `Fact_LeakageChecks` phần `CheckType = UnivariateAUC`: AUC đơn biến của mọi cột đặc trưng, tính trên train. Chỉ cần ma trận đặc trưng và `TARGET` | Trang 4 |
 | A9 | `Fact_FeatureIV`: `Feature`, `Bin`, `N`, `BadRate`, `WOE`, `IV`, tính trên train | Trang 2 |
 | A10 | `Fact_FairnessMetrics` với dòng `Attribute = GenderProxy`: AUC của logistic regression dự đoán `CODE_GENDER` từ các đặc trưng, tính trên train | Trang 6 |
+| A11 | Cột bổ sung trong Fact lấy từ application, đã có trong `configs/data_contract.yml`: `CNT_CHILDREN`, `CNT_FAM_MEMBERS`, `DEF_30_CNT_SOCIAL_CIRCLE`, `AMT_REQ_CREDIT_BUREAU_YEAR`, `REG_CITY_NOT_WORK_CITY` cùng các cờ địa chỉ cùng họ, `HOUR_APPR_PROCESS_START`, `WEEKDAY_APPR_PROCESS_START`. Thêm hai tỷ lệ chưa có trong Fact là `CREDIT_GOODS_RATIO` và `CREDIT_ANNUITY_RATIO` (đã khai báo trong `configs/features.yml`) | Trang 2 |
+| A12 | Ba dimension dải mới: `Dim_UtilizationBand` (từ `CC_UTILIZATION_MEAN_MEAN`, cột đã có trong Fact), `Dim_EmploymentBand` (từ `YEARS_EMPLOYED`, có dải "Không đi làm" riêng lấy từ `FLAG_NO_EMPLOYMENT`), `Dim_PaymentRatioBand` (từ `INST_PAYMENT_RATIO_*` theo khách, dưới 1 là trả thiếu; tên cột chính xác lấy từ manifest, nếu chưa có thì tính thêm bằng truy vấn DuckDB). Mỗi dimension theo ba quy tắc dimension của CLAUDE.md §4: khóa nguyên, dòng `-1`, cột `SortOrder`. Điểm cắt cố định trước khi xem tỷ lệ vỡ nợ | Trang 2, 3 |
+| A13 | Hai cột trong `Fact_LeakageChecks` để so cửa sổ thời gian: `MetricFamily` (chỉ số gốc, ví dụ `INST_IS_LATE_MEAN`) và `WindowMonths` (3, 6, 12, 24; rỗng là toàn lịch sử). Suy ra từ tên cột, không cần tính lại AUC | Trang 3 |
 
 Sáu cột lịch sử: `HAS_BUREAU`, `BURO_HAS_OVERDUE`, `PREV_REFUSED_CNT`, `INST_MAX_DPD`, `INST_LATE_SHARE`, `CC_UTIL_MEAN`. Đây là tên tạm. `data/features/features_v1_full.parquet` đã có `FLAG_NO_*_HISTORY` và `BURO_*`, nhưng `INST_DPD_MAX` và `CC_UTILIZATION_MEAN` không tồn tại với tên đó. Khi làm phải ánh xạ sang cột thật, hoặc tính thêm bằng một truy vấn DuckDB từ silver. Nếu `CC_UTIL_MEAN` mất quá nhiều công thì bỏ hạng mục utilization, không kéo cả giai đoạn.
 
@@ -80,7 +86,41 @@ Risk Index          = DIVIDE ( [Actual Default Rate],
                         CALCULATE ( [Actual Default Rate], REMOVEFILTERS ( Fact_Application ) ) )
 Share of Apps       = DIVIDE ( [Application Count], CALCULATE ( [Application Count], ALLSELECTED () ) )
 Share of Defaults   = DIVIDE ( [Default Count], CALCULATE ( [Default Count], ALLSELECTED () ) )
+Default Rate By Amount =
+    DIVIDE (
+        CALCULATE ( SUM ( Fact_Application[AMT_CREDIT] ), Fact_Application[TARGET] = 1 ),
+        SUM ( Fact_Application[AMT_CREDIT] ) )
+Is Small Segment    = IF ( [Application Count] < 1000, 1, 0 )
 ```
+
+`Default Rate By Amount` là tỷ lệ vỡ nợ tính theo số tiền vay, đặt cạnh `Actual Default Rate` (tính theo số hồ sơ). `Is Small Segment` dùng cho conditional formatting làm mờ nhóm dưới 1.000 hồ sơ.
+
+Khoảng tin cậy 95% của Actual DR dùng công thức Wilson, không dùng Wald. Wald cho khoảng rỗng khi p = 0 hoặc n nhỏ (ví dụ nhóm Family Unknown có n = 2, p = 0 cho ra [0; 0]):
+
+```DAX
+Default Rate CI Low =
+    VAR z = 1.96
+    VAR p = [Actual Default Rate]
+    VAR n = [Application Count]
+    VAR denominator = 1 + z ^ 2 / n
+    VAR centre = ( p + z ^ 2 / ( 2 * n ) ) / denominator
+    VAR halfWidth = z * SQRT ( p * ( 1 - p ) / n + z ^ 2 / ( 4 * n ^ 2 ) ) / denominator
+    RETURN IF ( n > 0, MAX ( 0, centre - halfWidth ) )
+Default Rate CI High = <như trên, RETURN IF ( n > 0, MIN ( 1, centre + halfWidth ) )>
+```
+
+Mỗi dimension có ẩn dòng `-1` khỏi biểu đồ có một cặp measure công bố phần bị loại. `REMOVEFILTERS` gỡ visual filter đang loại Unknown:
+
+```DAX
+Unknown Occupation Count =
+    CALCULATE ( [Application Count], REMOVEFILTERS ( Dim_Occupation ),
+                Fact_Application[OccupationKey] = -1 )
+Unknown Occupation Default Rate =
+    CALCULATE ( [Actual Default Rate], REMOVEFILTERS ( Dim_Occupation ),
+                Fact_Application[OccupationKey] = -1 )
+```
+
+Áp tương tự cho `Dim_UtilizationBand`, `Dim_PaymentRatioBand`, `Dim_DelinquencyBand`, `Dim_ExtSourceBand`, `Dim_Gender`, `Dim_FamilyStatus`. Các dimension còn lại không có dòng nào ở khóa `-1`.
 
 Trang 5, dùng `Fact_ThresholdCurve`:
 
@@ -121,10 +161,13 @@ Tỷ lệ duyệt của nhóm thấp nhất chia cho nhóm cao nhất là chỉ 
 | --- | --- | --- |
 | 1.1 Thẻ KPI | Application Count (307.511), Default Count (24.825), Actual Default Rate (8,07%), tổng `AMT_CREDIT`, AUC holdout (từ B3) | Bắt buộc |
 | 1.2 Cơ cấu theo loại hợp đồng | Số đơn, tỷ lệ, Actual DR theo `Dim_ContractType` | Bắt buộc |
-| 1.3 Tập trung rủi ro | Share of Apps và Share of Defaults theo `Dim_Organization` hoặc `Dim_Occupation` (biểu đồ Pareto hoặc thanh đôi) | Bắt buộc |
+| 1.3 Tập trung rủi ro | Share of Apps và Share of Defaults theo `Dim_Occupation` (thanh đôi) và theo `Dim_Organization` (Pareto top 15 theo Share of Defaults). `Dim_Organization` phải có visual trực tiếp, không chỉ nằm trong model | Bắt buộc |
 | 1.4 Rủi ro theo dải điểm A–E | Count, Actual DR, Average PD theo `Dim_RiskBand`, kiểm tra tăng đơn điệu | Bắt buộc, cần B1 |
-| 1.5 Phân bố `AMT_CREDIT` và `AMT_INCOME_TOTAL` | Histogram theo bin; dùng trung vị chứ không dùng trung bình vì thu nhập lệch | Nên có |
+| 1.5 Quy mô danh mục | Trung vị, P25 và P75 của `AMT_CREDIT`, `AMT_INCOME_TOTAL`, `AMT_ANNUITY`, kèm histogram theo bin. Dùng trung vị chứ không dùng trung bình vì thu nhập lệch | Bắt buộc |
 | 1.6 Tỷ lệ của tổng | `SUM(AMT_ANNUITY) / SUM(AMT_INCOME_TOTAL)` đặt cạnh trung vị của `ANNUITY_INCOME_RATIO` | Nên có |
+| 1.7 Trình độ học vấn | Combo: cột là số hồ sơ, đường là Actual DR, sắp theo `SortOrder` của `Dim_Education`. Không dùng donut chỉ có số hồ sơ, vì học vấn là một trong các biến phân tách tốt và donut giấu mất tỷ lệ vỡ nợ | Bắt buộc |
+| 1.8 Thu nhập | Actual DR theo `Dim_IncomeBand`, kèm n. Không giả định đơn điệu: một số nguồn báo tỷ lệ theo thu nhập không giảm đều | Nên có |
+| 1.9 Tỷ lệ theo số hồ sơ so với theo số tiền | Cặp thẻ: Actual DR (theo số hồ sơ) cạnh Default Rate By Amount (theo số tiền vay). Chênh lệch cho biết vỡ nợ dồn vào khoản vay lớn hay nhỏ | Nên có |
 
 ### Trang 2 — Yếu tố rủi ro
 
@@ -135,22 +178,34 @@ Tỷ lệ duyệt của nhóm thấp nhất chia cho nhóm cao nhất là chỉ 
 | 2.3 Tuổi | Actual DR theo `Dim_AgeBand`, kèm Share of Apps và Share of Defaults | Bắt buộc |
 | 2.4 EXT_SOURCE theo decile | Actual DR theo `Dim_ExtSourceBand`, kỳ vọng giảm đơn điệu | Bắt buộc |
 | 2.5 Ma trận tuổi × vùng | Heatmap Actual DR theo `Dim_AgeBand` × `REGION_RATING_CLIENT`, có conditional formatting | Bắt buộc |
-| 2.6 Gánh nặng nợ | Actual DR theo dải `CREDIT_INCOME_RATIO`; tín hiệu yếu, đáng nhấn mạnh như phát hiện phản trực giác | Nên có |
+| 2.6 Gánh nặng nợ | Actual DR theo dải `CREDIT_INCOME_RATIO`; tín hiệu yếu, đáng nhấn mạnh như phát hiện phản trực giác. Đặt cạnh 2.10 để so với các tỷ lệ mạnh hơn | Nên có |
 | 2.7 Thiếu dữ liệu như tín hiệu | Actual DR khi `EXT_SOURCE_1` thiếu so với khi có; khi `OWN_CAR_AGE` thiếu so với khi có | Nên có |
-| 2.8 Key influencers và decomposition tree | Visual có sẵn của Power BI, phân tích `TARGET = 1` theo các Dim. Cần model ở chế độ Import; chú thích "gợi ý giả thuyết, không phải quan hệ nhân quả" | Nên có |
+| 2.8 Key influencers và decomposition tree | Hai visual có sẵn của Power BI, phân tích `TARGET = 1` theo các Dim. Cần model ở chế độ Import; chú thích "gợi ý giả thuyết, không phải quan hệ nhân quả" | Nên có |
 | 2.9 Bảng IV | Xếp hạng sức mạnh biến theo IV, tô màu theo ngưỡng Siddiqi (dưới 0,02 vô dụng; 0,02–0,1 yếu; 0,1–0,3 trung bình; 0,3–0,5 mạnh; trên 0,5 đáng ngờ). Cần A9 | Nên có |
+| 2.10 Tỷ lệ của đơn hiện tại | Bốn biểu đồ nhỏ cùng trục: Actual DR theo dải `CREDIT_INCOME_RATIO`, `ANNUITY_INCOME_RATIO` (gánh nặng trả nợ), `CREDIT_ANNUITY_RATIO` (xấp xỉ kỳ hạn) và `CREDIT_GOODS_RATIO` (mức trả trước). Đặt biến tưởng mạnh nhưng phẳng (Credit/Income) cạnh các biến phân tách rõ là một phát hiện phản trực giác. Cần A11 | Bắt buộc |
+| 2.11 Việc làm | Actual DR theo `Dim_EmploymentBand`, nhóm "Không đi làm" tách riêng (xử lý sentinel `365243` ở silver, CLAUDE.md §3.6). Cần A12 | Bắt buộc |
+| 2.12 Ma trận tương tác | Heatmap Actual DR kèm n, nhóm dưới 1.000 hồ sơ mờ. Bắt buộc: `Dim_ExtSourceBand` × `Dim_DelinquencyBand`, để trả lời lịch sử trả nợ có bổ sung gì cho điểm bên ngoài không. Nên có: `Dim_Gender` × `Dim_ContractType`; `Dim_Education` × `Dim_IncomeType`. Cặp tuổi × vùng ở 2.5 giữ nguyên | Bắt buộc (EXT_SOURCE × trễ hạn), còn lại nên có |
+| 2.13 Gia đình | Actual DR theo `Dim_FamilyStatus` (có visual trực tiếp), cùng `CNT_CHILDREN` và `CNT_FAM_MEMBERS` (dùng cột trực tiếp, gộp từ 4 trở lên). Cần A11 | Nên có |
+| 2.14 Vòng xã hội | Actual DR theo `DEF_30_CNT_SOCIAL_CIRCLE` (0, 1, 2, 3 trở lên): số người quen từng quá hạn. Tín hiệu mạnh nhưng ít dự án khai thác. Cần A11 | Nên có |
+| 2.15 Số lần truy vấn bureau | Actual DR theo dải `AMT_REQ_CREDIT_BUREAU_YEAR` (0, 1–2, 3–6, 7 trở lên). Cần A11 | Nên có |
+| 2.16 Địa chỉ và sở hữu | Actual DR theo cờ địa chỉ không khớp (`REG_CITY_NOT_WORK_CITY` và họ của nó), `FLAG_OWN_CAR`, `FLAG_OWN_REALTY`. Cần A11 | Nên có |
+| 2.17 Giờ và thứ nộp đơn | Actual DR theo `HOUR_APPR_PROCESS_START` (0–23) và `WEEKDAY_APPR_PROCESS_START`. Đây là phân tích thời gian duy nhất hợp lệ với bộ dữ liệu, vì chỉ dùng giờ trong ngày và thứ trong tuần, không cần lịch tuyệt đối và không phải xu hướng theo tháng hay năm. Chú thích điều này trên biểu đồ. Không dùng hai cột này làm quy tắc quyết định. Cần A11 | Nên có |
+| 2.18 Tooltip page | Tooltip cho các biểu đồ phân khúc: n, khoảng tin cậy 95% của Actual DR và Share of Defaults | Nên có |
 
 ### Trang 3 — Lịch sử tín dụng
 
 | Hạng mục | Nội dung | Ưu tiên |
 | --- | --- | --- |
-| 3.1 Mức trễ nặng nhất | Actual DR theo `Dim_DelinquencyBand` (không có lịch sử, chưa từng trễ, 1–30, 31–60, 61–90, trên 90 ngày); chú thích nhóm trên 90 ngày có thể là hiện tượng dữ liệu | Bắt buộc |
+| 3.1 Mức trễ nặng nhất | Actual DR theo `Dim_DelinquencyBand` (không có lịch sử, chưa từng trễ, 1–30, 31–60, 61–90, trên 90 ngày), kèm n. Một số nguồn thấy nhóm trên 90 ngày có tỷ lệ thấp hơn nhóm 61–90 ngày (mục 6); nếu dữ liệu này cũng cho thấy thì ghi chú ngay trên biểu đồ, kẻo người xem hiểu nhầm là trễ nặng hơn lại ít rủi ro hơn | Bắt buộc |
 | 3.2 Tỷ lệ kỳ trả muộn | Actual DR theo dải `INST_LATE_SHARE` | Bắt buộc |
 | 3.3 Hồ sơ trước bị từ chối | Actual DR theo `Dim_PrevRefusalBand` | Bắt buộc |
-| 3.4 Thin-file | Actual DR khi `HAS_BUREAU = 0` so với `= 1`, kèm Share of Apps | Bắt buộc |
-| 3.5 Quá hạn ở bureau | Actual DR theo `BURO_HAS_OVERDUE` | Nên có |
-| 3.6 Độ phủ lịch sử | Phần trăm khách có bureau, previous application, POS, thẻ tín dụng, installments (từ các cờ `FLAG_NO_*_HISTORY`) | Bắt buộc |
-| 3.7 Utilization thẻ | Actual DR theo dải `CC_UTIL_MEAN`; không nguồn nào công bố, nên là phát hiện riêng nếu tính được | Tùy chọn |
+| 3.4 Thin-file | Actual DR khi `HAS_BUREAU = 0` so với `= 1`, kèm Share of Apps. Biểu đồ độ phủ 3.6 chỉ cho biết số khách thiếu lịch sử, mục này cho biết nhóm đó rủi ro đến đâu | Bắt buộc |
+| 3.5 Quá hạn ở bureau | Actual DR theo `BURO_HAS_OVERDUE`. Nguồn tham chiếu báo nhóm từng quá hạn cao gấp khoảng hai lần nhóm còn lại | Bắt buộc |
+| 3.6 Độ phủ lịch sử | Phần trăm khách có bureau, previous application, POS, thẻ tín dụng, installments (từ các cờ `FLAG_NO_*_HISTORY`), kèm Actual DR khi có và khi không có từng nguồn | Bắt buộc |
+| 3.7 Utilization thẻ | Actual DR theo `Dim_UtilizationBand`; chưa nguồn nào công bố, nên là phát hiện riêng. Cột `CC_UTILIZATION_MEAN_MEAN` đã có trong Fact nên chi phí thấp. Cần A12 | Bắt buộc |
+| 3.8 Trả thiếu | Actual DR theo `Dim_PaymentRatioBand` (tỷ lệ `AMT_PAYMENT / AMT_INSTALMENT`, dưới 1 là trả thiếu), đặt cạnh 3.2 để so trả thiếu với trả muộn. Cần A12 | Bắt buộc |
+| 3.9 Cửa sổ thời gian | So độ phân tách của cùng một chỉ số qua các cửa sổ toàn lịch sử, 24, 12, 6 và 3 tháng: AUC đơn biến từ `Fact_LeakageChecks` theo `WindowMonths`, cho vài `MetricFamily` chính (ví dụ `INST_IS_LATE_MEAN`, `INST_PAYMENT_DELAY_DAYS_MAX`). Cửa sổ ngắn có AUC cao hơn là bằng chứng hành vi gần đây mang nhiều thông tin hơn. Cần A13 | Bắt buộc |
+| 3.10 Hồ sơ cũ ở `previous_application` | Cơ cấu trạng thái (Approved, Refused, Canceled), lý do từ chối (`CODE_REJECT_REASON`) và tỷ lệ số tiền xin (`AMT_APPLICATION`) so với số tiền được cấp (`AMT_CREDIT`). Không dựng bảng grain khoản vay (CLAUDE.md §4): xuất một bảng độc lập đã tổng hợp theo trạng thái × lý do, chỉ có số đơn và tổng tiền, không có tỷ lệ vỡ nợ | Tùy chọn |
 
 ### Trang 4 — Chất lượng mô hình (khóa bộ lọc `IsHoldout = 1`)
 
@@ -224,6 +279,13 @@ Các số này lấy từ README, bài viết và kernel cộng đồng, không 
 | Từng trễ góp 61–90 ngày | khoảng 14,4%, chưa từng trễ khoảng 6,8% |
 | Từ chối từ 2 lần trở lên ở hồ sơ trước | khoảng 11,6%, chưa từng bị từ chối khoảng 7,1% |
 | Thin-file (không có bureau) | khoảng 10,1% so với 7,7% (chỉ từ snippet, kiểm tra kỹ) |
+| Từng quá hạn ở bureau | khoảng 16,2% so với 8,0% ở nhóm còn lại |
+| Trễ góp trên 90 ngày | khoảng 11,7%, thấp hơn nhóm 61–90 ngày (14,4%); có thể là hiện tượng dữ liệu, không phải rủi ro giảm |
+| Học vấn | khoảng 10,9% so với 5,4% giữa hai nhóm xa nhau nhất (nguồn không nêu rõ nhóm, kiểm tra lại); nhóm Academic degree chỉ khoảng 164 hồ sơ, phải làm mờ |
+| Việc làm | không đi làm khoảng 5,4% so với 8,7% ở nhóm đang làm việc |
+| Tổ chức | Transport type 3 khoảng 16%, Industry type 13 khoảng 13,5% |
+| Tình trạng hôn nhân | Civil marriage khoảng 10% |
+| Truy vấn bureau trong năm | 7 lần trở lên khoảng 9,3%, 0 lần khoảng 7,1% |
 | `CREDIT_INCOME_RATIO` | chỉ dao động khoảng 7,2% đến 8,8%, tín hiệu yếu |
 | AUC LightGBM làm cẩn thận | khoảng 0,79 trên holdout; lời giải Kaggle hạng nhất 0,8057 trên private leaderboard |
 
@@ -247,13 +309,18 @@ Các số này lấy từ README, bài viết và kernel cộng đồng, không 
 - Dimension có thứ tự (tuổi, thu nhập, dải điểm, trình độ, decile) phải sắp theo cột `SortOrder`. Ẩn dòng `-1` khỏi biểu đồ chính.
 - Thanh điều hướng giữa các trang bằng nút bookmark ở mọi trang.
 - Đường tham chiếu 8,07% trên mọi biểu đồ tỷ lệ vỡ nợ.
+- Biểu đồ cột hoặc thanh của Actual DR có error bar từ `[Default Rate CI Low]` và `[Default Rate CI High]` (Analytics → Error bars), và gán trang tooltip `Segment Tooltip`.
+- Visual nào lọc bỏ Unknown phải ghi "Unknown excluded." trong subtitle. Biểu đồ nghề nghiệp giữ cột Unknown (khoảng 31% hồ sơ) và subtitle của nó lấy số từ `Unknown Occupation Subtitle`, không chép số tay. Trang Definitions có bảng native liệt kê phần Unknown của từng dimension và bảng định nghĩa chỉ số.
+- Image visual (SVG từ measure) chỉ dùng cho minh họa như sơ đồ pipeline. Mọi nội dung phân tích dùng visual native.
+- Mọi biểu đồ tỷ lệ vỡ nợ phải hiện n bên cạnh tỷ lệ (nhãn dữ liệu thứ hai hoặc tooltip), không chỉ biểu đồ mức trễ hạn. Nhóm dưới 1.000 hồ sơ làm mờ bằng conditional formatting theo `Is Small Segment`. Ví dụ Academic degree chỉ khoảng 164 hồ sơ.
+- Slicer `Population` mặc định là "All" ở trang 1, 2, 3 và 7. Trang 7 ghi rõ ba trang đầu mô tả toàn danh mục; nếu chọn Holdout ở đó thì số liệu không còn khớp câu này. Trang 4, 6 và 8 khóa `IsHoldout = 1` như mục 5.
 
 ## 9. Thứ tự làm việc
 
 1. **Giai đoạn A (làm được ngay, không cần mô hình):**
-   - Dữ liệu: A1–A10. Ba bảng Task 12 được giữ trong database nhưng không import vào Power BI (mục 11).
+   - Dữ liệu: A1–A13. Ba bảng Task 12 được giữ trong database nhưng không import vào Power BI (mục 11).
    - Model Power BI: tạo quan hệ thủ công một chiều, sort theo `SortOrder`, tắt auto date/time, dựng bảng `_Measures` với toàn bộ measure ở mục 4 (measure dùng PD trả về trống cho đến giai đoạn B).
-   - Trang 1 (trừ mục 1.4 và thẻ AUC), trang 2 (gồm 2.8 và 2.9), trang 3 (gồm 3.7 nếu tính được), trang 7.
+   - Trang 1 (trừ mục 1.4 và thẻ AUC), trang 2 (gồm 2.8, 2.9 và các mục 2.10–2.18), trang 3 (gồm 3.7–3.9), trang 7.
    - Khung trang 5: slicer ngưỡng, LGD, margin và thẻ Breakeven PD chạy được ngay; các đường cong chờ B5.
    - Một phần trang 4 và 6: bảng AUC đơn biến (A8) và thẻ biến proxy (A10).
    - Kiểm tra số: 307.511 đơn, 24.825 vỡ nợ, tỷ lệ 8,07%; không cột nào có AUC đơn biến trên 0,95.
@@ -269,14 +336,14 @@ Tiêu chí xong cho từng trang: tiêu đề nêu một câu hỏi kinh doanh, 
 Những phần dưới đây được bỏ có chủ ý vì khó, tốn công, hoặc ít cộng điểm so với một đồ án môn học:
 
 - Câu chữ reason code tự sinh (`ReasonText`); trang 8 chỉ hiện tên đặc trưng, giá trị và SHAP.
-- Biểu đồ WOE theo bin, so sánh cửa sổ thời gian 3/6/12/24 tháng bằng IV.
+- Biểu đồ WOE theo bin. So sánh cửa sổ thời gian 3/6/12/24 tháng không còn bị bỏ: làm bằng AUC đơn biến có sẵn ở mục 3.9, không cần tính IV theo cửa sổ.
 - Mô hình challenger làm cột trong Fact (`PD_Challenger`, `Score_Challenger`), swap-set, `Dim_Model`. So sánh `full` và `no_ext_source` chỉ làm ở mức bảng chỉ số.
 - Đường cong KS, Precision–Recall, ECE, slope và intercept hiệu chỉnh. KS và PR-AUC vẫn có ở dạng số trong bảng chỉ số.
 - PSI giữa train và test, PSI giữa train và holdout (CLAUDE.md §1 xếp giám sát drift ngoài phạm vi).
-- Tooltip page, bookmark "Story mode".
+- Bookmark "Story mode". Tooltip page không còn bị bỏ: xem mục 2.18.
 - Bảng tra điểm, ngưỡng theo phân khúc.
 - FPR/FNR theo nhóm, fairness theo ngưỡng.
-- `Dim_RegionRating`, `Dim_UtilizationBand`, `Dim_BureauStatus` (dùng cột trực tiếp hoặc bỏ).
+- `Dim_RegionRating`, `Dim_BureauStatus` (dùng cột trực tiếp hoặc bỏ). `Dim_UtilizationBand` không còn bị bỏ: xem A12.
 
 ## 11. Quyết định đã chốt
 
@@ -296,3 +363,29 @@ Những phần dưới đây được bỏ có chủ ý vì khó, tốn công, h
    - Khi Get data trong Power BI không import ba bảng này. Model chỉ gồm `Fact_Application`, các `Dim_*` và ba bảng kết quả độc lập.
    - Giới tính lấy từ `Dim_Gender` (khóa `-1` cho `XNA`), không lấy từ `Dim_Customer`, vì bảng đó gán `CODE_GENDER = 'Unknown'`, trái [CLAUDE.md](CLAUDE.md) §3.6.
    - Cái giá chấp nhận: `make serve` nạp chậm hơn (khoảng 8 phút, phần lớn do hai bảng 1,7 triệu dòng).
+
+4. **Thêm ba dimension dải sau đợt rà soát (mục 12): `Dim_UtilizationBand`, `Dim_EmploymentBand`, `Dim_PaymentRatioBand`.** Đã đồng bộ với [CLAUDE.md](CLAUDE.md) §4: bảng dimension, danh sách dimension có `SortOrder` (quy tắc 3), số cột khóa của `Fact_Application` (17) và danh sách thuộc tính hồ sơ (A11). Số dòng của ba dimension chốt khi cố định điểm cắt.
+
+## 12. Rà soát so với các dự án tương tự
+
+Đợt rà soát so dashboard đã dựng ở giai đoạn A với các dự án Home Credit khác. Mục này ghi phát hiện nào đã đi vào hạng mục nào, để lần sau không phải rà lại.
+
+| Phát hiện | Hạng mục |
+| --- | --- |
+| Trang Credit History mới có 3 biểu đồ, trong khi lịch sử tín dụng là nhóm tín hiệu mạnh nhất sau `EXT_SOURCE` | 3.4, 3.5 và 3.7 nâng lên bắt buộc; thêm 3.8, 3.9, 3.10 |
+| Biểu đồ độ phủ cho biết số khách thiếu lịch sử, chưa cho biết tỷ lệ vỡ nợ của nhóm đó | 3.4, 3.6 |
+| Chưa có tỷ lệ vỡ nợ theo trả thiếu và theo cửa sổ 3/6/12/24 tháng | 3.8, 3.9, A12, A13 |
+| Nhóm trễ trên 90 ngày có thể thấp hơn nhóm 61–90 ngày | ghi chú ở 3.1, số tham chiếu ở mục 6 |
+| Chỉ có `CREDIT_INCOME_RATIO`, mà biến này gần như không phân tách rủi ro | 2.10, A11 |
+| Việc làm mới có thẻ tỷ lệ thiếu, chưa có tỷ lệ vỡ nợ theo số năm làm việc | 2.11, A12 |
+| Ma trận tương tác chỉ có tuổi × vùng | 2.12 |
+| Quy mô danh mục thiếu trung vị, P25 và P75, và thiếu tỷ lệ vỡ nợ theo số tiền | 1.5, 1.9, measure `Default Rate By Amount` |
+| `n` chỉ hiện ở biểu đồ mức trễ hạn, chưa làm mờ nhóm nhỏ | mục 8 |
+| `Dim_Organization` và `Dim_FamilyStatus` chưa có visual trực tiếp | 1.3, 2.13 |
+| Chưa khai thác vòng xã hội, truy vấn bureau, cờ địa chỉ và sở hữu, giờ và thứ nộp đơn | 2.14–2.17, A11 |
+| Donut học vấn không có tỷ lệ vỡ nợ | 1.7 |
+| `Dim_IncomeBand` chưa có visual trực tiếp | 1.8 |
+| Slicer `Population` có thể làm lệch câu mô tả ở trang Method and Limits | mục 8 |
+| Thiếu tooltip page, decomposition tree | 2.18, 2.8 |
+
+Giới hạn của đợt rà soát: người rà chưa kiểm được công thức DAX của dashboard đã dựng, nên chưa biết measure có tính đúng không, và bảng `Risk Segment` đã gom những dimension nào. Các số tham chiếu mới ở mục 6 chưa đối chiếu trên dữ liệu của dự án.

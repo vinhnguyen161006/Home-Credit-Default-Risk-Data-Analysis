@@ -19,13 +19,20 @@ from hcr.config import (
     load_dashboard_config,
 )
 from hcr.paths import (
+    ablation_results_path,
+    fairness_results_path,
     feature_iv_path,
     features_path,
     gender_proxy_path,
     holdout_ids_path,
     mart_dir,
+    model_metrics_path,
+    scored_applications_path,
     serving_sql_dir,
+    shap_global_report_path,
+    shap_local_path,
     silver_path,
+    threshold_report_path,
     univariate_auc_path,
 )
 from hcr.serving.dimensions import UNKNOWN_KEY, build_application_dimensions
@@ -35,7 +42,16 @@ logger = logging.getLogger(__name__)
 
 HOLDOUT_SOURCE: Final = "holdout_ids"
 FEATURES_SOURCE: Final = "features"
+PREDICTIONS_SOURCE: Final = "predictions"
 ANALYSIS_SOURCES: Final = ("univariate_auc", "feature_iv", "gender_proxy")
+MODEL_RESULT_SOURCES: Final = (
+    "ablation",
+    "fairness_holdout",
+    "model_metrics",
+    "threshold_report",
+    "shap_global",
+    "shap_local",
+)
 SILVER_SOURCES: Final = (
     APPLICATION_TABLE,
     "bureau",
@@ -55,7 +71,9 @@ SOURCE_TABLES: Final = (
     "credit_card_balance",
     HOLDOUT_SOURCE,
     FEATURES_SOURCE,
+    PREDICTIONS_SOURCE,
     *ANALYSIS_SOURCES,
+    *MODEL_RESULT_SOURCES,
 )
 SOURCE_VIEWS: Final = {
     "application_train": "source_application",
@@ -67,9 +85,11 @@ SOURCE_VIEWS: Final = {
     "credit_card_balance": "source_credit_card",
     HOLDOUT_SOURCE: "source_holdout_ids",
     FEATURES_SOURCE: "source_features",
+    PREDICTIONS_SOURCE: "source_predictions",
     "univariate_auc": "source_univariate_auc",
     "feature_iv": "source_feature_iv",
     "gender_proxy": "source_gender_proxy",
+    **{source: f"source_{source}" for source in MODEL_RESULT_SOURCES},
 }
 FEATURE_COLUMNS: Final = (
     "SK_ID_CURR",
@@ -86,21 +106,14 @@ FEATURE_COLUMNS: Final = (
     "CC_UTILIZATION_MEAN_MEAN",
     "INST_PAYMENT_RATIO_MEAN_MEAN",
 )
-INDEPENDENT_FACT_QUERIES: Final = {
-    "Fact_LeakageChecks": (
-        "SELECT CheckType, Configuration, Feature, AUC, NullFraction, IsSuspicious, Rank, "
-        "regexp_replace(Feature, '_[0-9]+M$', '') AS MetricFamily, "
-        "TRY_CAST(regexp_extract(Feature, '_([0-9]+)M$', 1) AS INTEGER) AS WindowMonths "
-        "FROM source_univariate_auc ORDER BY Rank"
-    ),
-    "Fact_FeatureIV": (
-        "SELECT Feature, Bin, BinOrder, N, BadRate, WOE, IVContribution, IV "
-        "FROM source_feature_iv ORDER BY Feature, BinOrder"
-    ),
-    "Fact_FairnessMetrics": (
-        'SELECT Attribute, "Group", Dataset, N, Positives, AUC, CI_Low, CI_High '
-        'FROM source_gender_proxy ORDER BY Attribute, "Group", Dataset'
-    ),
+INDEPENDENT_FACT_FILES: Final = {
+    "Fact_LeakageChecks": "leakage_checks_fact.sql",
+    "Fact_FeatureIV": "feature_iv_fact.sql",
+    "Fact_FairnessMetrics": "fairness_fact.sql",
+    "Fact_ModelMetrics": "model_metrics_fact.sql",
+    "Fact_ThresholdCurve": "threshold_curve_fact.sql",
+    "Fact_ShapGlobal": "shap_global_fact.sql",
+    "Fact_ShapLocal": "shap_local_fact.sql",
 }
 DIMENSION_TABLES: Final = (
     "Dim_Customer",
@@ -127,7 +140,7 @@ FACT_TABLES: Final = (
     "Fact_Application",
     "Fact_BureauLoan",
     "Fact_PreviousApplication",
-    *INDEPENDENT_FACT_QUERIES,
+    *INDEPENDENT_FACT_FILES,
 )
 MART_TABLES: Final = (*DIMENSION_TABLES, *FACT_TABLES)
 DIMENSION_SQL_VIEWS: Final = {
@@ -240,6 +253,21 @@ def _validate_holdout_coverage(connection: duckdb.DuckDBPyConnection) -> None:
         raise ValueError(f"Holdout id {unknown[0]} is not an application")
 
 
+def _validate_prediction_coverage(connection: duckdb.DuckDBPyConnection) -> None:
+    """Require exactly one prediction per application, so PD_Predicted is never null."""
+    duplicate = connection.execute(
+        "SELECT SK_ID_CURR FROM source_predictions GROUP BY SK_ID_CURR HAVING COUNT(*) > 1 LIMIT 1"
+    ).fetchone()
+    if duplicate is not None:
+        raise ValueError(f"Predictions repeat SK_ID_CURR value {duplicate[0]}")
+    unscored = connection.execute(
+        "SELECT SK_ID_CURR FROM source_application "
+        "WHERE SK_ID_CURR NOT IN (SELECT SK_ID_CURR FROM source_predictions) LIMIT 1"
+    ).fetchone()
+    if unscored is not None:
+        raise ValueError(f"Application {unscored[0]} has no prediction")
+
+
 def _validate_no_suspicious_leakage(connection: duckdb.DuckDBPyConnection, path: Path) -> None:
     suspicious = connection.execute(
         f"SELECT Feature FROM read_parquet({quote_literal(str(path))}) "
@@ -259,9 +287,9 @@ def _write_independent_facts(
     connection: duckdb.DuckDBPyConnection, temporary_dir: Path
 ) -> dict[str, int]:
     row_counts: dict[str, int] = {}
-    for table, query in INDEPENDENT_FACT_QUERIES.items():
+    for table, filename in INDEPENDENT_FACT_FILES.items():
         destination = temporary_dir / f"{table}.parquet"
-        _copy_query(connection, query, destination)
+        _copy_query(connection, _read_sql(filename), destination)
         row_counts[table] = _count_rows(connection, destination)
     _validate_no_suspicious_leakage(connection, temporary_dir / "Fact_LeakageChecks.parquet")
     return row_counts
@@ -433,6 +461,7 @@ def build_mart(
             _validate_previous_customer_keys(connection)
             _validate_feature_columns(connection)
             _validate_holdout_coverage(connection)
+            _validate_prediction_coverage(connection)
             _register_derived_views(connection)
 
             customer_path = temporary_dir / "Dim_Customer.parquet"
@@ -465,9 +494,16 @@ def run() -> dict[str, int]:
         **{table: silver_path(table) for table in SILVER_SOURCES},
         HOLDOUT_SOURCE: holdout_ids_path(),
         FEATURES_SOURCE: features_path(FEATURE_VERSION, FEATURE_CONFIGURATION),
+        PREDICTIONS_SOURCE: scored_applications_path(FEATURE_VERSION, FEATURE_CONFIGURATION),
         "univariate_auc": univariate_auc_path(FEATURE_CONFIGURATION),
         "feature_iv": feature_iv_path(),
         "gender_proxy": gender_proxy_path(),
+        "ablation": ablation_results_path(FEATURE_VERSION, FEATURE_CONFIGURATION),
+        "fairness_holdout": fairness_results_path(),
+        "model_metrics": model_metrics_path(),
+        "threshold_report": threshold_report_path(),
+        "shap_global": shap_global_report_path(),
+        "shap_local": shap_local_path(),
     }
     return build_mart(source_paths, mart_dir(), load_dashboard_config())
 

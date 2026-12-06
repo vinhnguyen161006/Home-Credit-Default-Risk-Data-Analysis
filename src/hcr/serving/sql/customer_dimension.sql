@@ -34,3 +34,4 @@ SELECT
     'Unknown' AS CODE_GENDER,
     'Unknown' AS FLAG_OWN_CAR,
     'Unknown' AS FLAG_OWN_REALTY
+ORDER BY CustomerKey

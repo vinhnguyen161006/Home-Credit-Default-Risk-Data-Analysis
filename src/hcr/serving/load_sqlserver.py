@@ -69,6 +69,10 @@ PRIMARY_KEYS: Final[dict[str, tuple[str, ...]]] = {
     "Fact_LeakageChecks": ("CheckType", "Configuration", "Feature"),
     "Fact_FeatureIV": ("Feature", "BinOrder"),
     "Fact_FairnessMetrics": ("Attribute", "Group", "Dataset"),
+    "Fact_ModelMetrics": ("Model_Version", "Dataset", "Metric"),
+    "Fact_ThresholdCurve": ("Model_Version", "Dataset", "Threshold"),
+    "Fact_ShapGlobal": ("Model_Version", "Feature"),
+    "Fact_ShapLocal": ("SK_ID_CURR", "Rank"),
 }
 FOREIGN_KEYS: Final = (
     ("Fact_Application", "CustomerKey", "Dim_Customer", "CustomerKey"),
@@ -91,6 +95,8 @@ FOREIGN_KEYS: Final = (
     ("Fact_Application", "PaymentRatioBandKey", "Dim_PaymentRatioBand", "PaymentRatioBandKey"),
     ("Fact_BureauLoan", "CustomerKey", "Dim_Customer", "CustomerKey"),
     ("Fact_PreviousApplication", "CustomerKey", "Dim_Customer", "CustomerKey"),
+    ("Fact_ThresholdCurve", "Threshold", "Dim_Threshold", "Threshold"),
+    ("Fact_ShapLocal", "SK_ID_CURR", "Fact_Application", "SK_ID_CURR"),
 )
 NON_NULL_COLUMNS: Final = (
     frozenset((table, column) for table, columns in PRIMARY_KEYS.items() for column in columns)
@@ -233,7 +239,7 @@ def bulk_insert(connection: pyodbc.Connection, table: str, path: Path) -> int:
 
 
 def _drop_targets(cursor: pyodbc.Cursor) -> None:
-    for table in (*FACT_TABLES, *reversed(DIMENSION_TABLES)):
+    for table in (*reversed(FACT_TABLES), *reversed(DIMENSION_TABLES)):
         cursor.execute(f"DROP TABLE IF EXISTS dbo.{_quote_sql_server_identifier(table)}")
 
 
