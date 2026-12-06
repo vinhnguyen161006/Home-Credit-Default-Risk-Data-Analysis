@@ -41,7 +41,6 @@ from hcr.modeling.frozen import FrozenModel, load_frozen_model
 from hcr.modeling.train import load_training_split
 from hcr.paths import (
     ensure_parent,
-    frozen_model_path,
     manifest_path,
     shap_by_family_path,
     shap_by_source_variable_path,
@@ -236,7 +235,9 @@ def explain_single_application(
         model.estimator.predict(model.prepare(row), pred_contrib=True), dtype=np.float64
     )[0, :-1]
     order = np.argsort(-np.abs(contributions), kind="stable")[:top_n]
-    return tuple((model.feature_columns[index], float(contributions[index])) for index in order)
+    return tuple(
+        (model.artifact.feature_columns[index], float(contributions[index])) for index in order
+    )
 
 
 def run(configuration: str = DEFAULT_CONFIGURATION) -> tuple[FeatureContribution, ...]:
@@ -245,13 +246,15 @@ def run(configuration: str = DEFAULT_CONFIGURATION) -> tuple[FeatureContribution
     Explains training rows, never the holdout, so this step needs no holdout read.
     Defaults to no_ext_source, the configuration that supports business conclusions.
     """
-    model = load_frozen_model(frozen_model_path(FEATURE_VERSION, configuration))
+    model = load_frozen_model(configuration)
     split = load_training_split(configuration)
     shap_values = compute_shap_values(
         model, split.features, split.labels, SHAP_SAMPLE_ROWS, load_model_config().random_seed
     )
     manifest = json.loads(manifest_path(FEATURE_VERSION, configuration).read_text(encoding="utf-8"))
-    contributions = build_contributions(shap_values, model.feature_columns, manifest["columns"])
+    contributions = build_contributions(
+        shap_values, model.artifact.feature_columns, manifest["columns"]
+    )
     families = aggregate_to_family(contributions)
     paths = _write_tables(contributions, families, configuration)
     _log_to_mlflow(configuration, families, paths)

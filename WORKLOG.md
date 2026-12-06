@@ -47,9 +47,9 @@ Nói cách khác, khung đã dựng xong, việc còn lại là viết phần ru
 | 7 | Lọc đặc trưng và chặn rò rỉ | 6 | `make gates` | xong |
 | 8 | Mô hình mốc | 4 (và file tỷ lệ của Task 6) | `make baselines` | xong |
 | 9 | Mô hình chính | **7**, 8 | `uv run -m hcr.modeling.train` | xong |
-| 10 | Hiệu chỉnh, chọn ngưỡng, quy điểm | 9 | `make train` | chưa |
-| 11 | Đánh giá cuối trên holdout | **10 (đã đóng băng)** | `make evaluate` | code xong, chờ Task 10 để chạy trên holdout |
-| 12 | Kho dữ liệu cho báo cáo | 10 (tạm dùng dự đoán OOF của Task 9) | `make mssql-up`, `make serve` | chưa |
+| 10 | Hiệu chỉnh, chọn ngưỡng, quy điểm | 9 | `make train` | xong |
+| 11 | Đánh giá cuối trên holdout | **10 (đã đóng băng)** | `make evaluate` | xong (holdout đã mở 07/12/2026) |
+| 12 | Kho dữ liệu cho báo cáo | 10 (tạm dùng dự đoán OOF của Task 9) | `make mssql-up`, `make serve` | mart xong; chưa nạp SQL Server (Docker không chạy được) |
 | 13 | Dashboard, tài liệu, nối pipeline | 11, 12 | `make readme`, `make all` | chưa |
 
 Hai cặp task làm song song được: Task 8 song song với Task 6–7, và Task 12 song song với Task 9–10.
@@ -442,6 +442,17 @@ Hai điểm lệch so với mục tiêu, đều nằm trong khoảng chấp nh�
 - Tỷ lệ vỡ nợ giảm dần đều từ nhóm điểm rủi ro nhất xuống nhóm an toàn nhất.
 - Đã có ngưỡng, tỷ lệ duyệt và bảng decile.
 
+**Kết quả (07/12/2026).** `make task10` chạy trên dự đoán OOF của Task 9 (246.009 hồ sơ). Brier và AUC tính trên 196.807 hàng OOF nằm ngoài fold hiệu chỉnh (49.202 hàng):
+
+| Cấu hình | Brier trước | Brier sau | AUC trước → sau | PD trung bình trước → sau (thực tế 0,0807) | Ngưỡng | Tỷ lệ duyệt | Tỷ lệ vỡ nợ trong nhóm duyệt |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `full` | 0,1600 | 0,0657 | 0,7905 → 0,7902 | 0,351 → 0,081 | 0,197 | 88,8% | 5,38% |
+| `no_ext_source` | 0,1690 | 0,0675 | 0,7670 → 0,7665 | 0,369 → 0,080 | 0,203 | 90,2% | 5,88% |
+
+Ngưỡng chọn theo chi phí giả định (biên lợi nhuận 0,15, tỷ lệ tổn thất 0,60), **là giả định, không phải số liệu kinh tế của Home Credit**. Tỷ lệ vỡ nợ giảm đơn điệu qua 10 decile ở cả hai cấu hình; với `full`: 30,5% ở decile rủi ro nhất xuống 0,9% ở decile an toàn nhất. Sản phẩm: `calibrated_model_v1_<cấu hình>.joblib`, `threshold_selection_v1_<cấu hình>.json`, `scored_oof_v1_<cấu hình>.parquet` (cho Task 12), 5 hạng A–E.
+
+**Đóng băng (07/12/2026).** Holdout đã mở ở Task 11. Từ đây không sửa mô hình, bộ hiệu chỉnh hay ngưỡng; sửa thì holdout không còn độc lập.
+
 > 🔒 **Cuối Task 10, đóng băng mô hình, cách hiệu chỉnh và ngưỡng.** Sau khi đã thấy số liệu holdout thì không sửa gì nữa. Sửa nghĩa là holdout không còn độc lập.
 
 ---
@@ -479,12 +490,38 @@ Hai điểm lệch so với mục tiêu, đều nằm trong khoảng chấp nh�
 - `holdout_usage.json` chỉ có một bản ghi.
 - Đã có kết quả ba phép đo công bằng.
 
-**Tiến độ (06/12/2026).** Đã viết `holdout_report.py`, `fairness.py`, `explain.py` kèm test trên dữ liệu mẫu (`test_holdout_report.py`, `test_fairness.py`, `test_explain.py`). **Holdout chưa được mở.**
+**Kết quả (07/12/2026).** Holdout mở đúng một lần (`data/splits/holdout_usage.json` có một bản ghi, `forced: false`), 61.502 hồ sơ, 4.965 ca vỡ nợ. Cả hai cấu hình nằm trong khoảng 0,74–0,80, không vượt ngưỡng cảnh báo 0,85:
+
+| Cấu hình | AUC holdout (95% CI) | AUC CV | Chênh CV − holdout | PR-AUC | Brier | Tỷ lệ duyệt | Vỡ nợ trong nhóm duyệt |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `full` | 0,794 (0,787–0,802) | 0,791 | −0,004 | 0,289 | 0,0650 | 89,1% | 5,30% |
+| `no_ext_source` | 0,772 (0,764–0,780) | 0,767 | −0,006 | 0,255 | 0,0668 | 89,9% | 5,74% |
+
+AUC holdout cao hơn CV một chút, không có dấu hiệu rò rỉ do tổng hợp trước khi chia (dấu hiệu đó là holdout thấp hơn CV 0,02–0,05).
+
+Công bằng (`full`, ngưỡng 0,197, `data/quality/fairness_holdout.parquet`):
+
+| Thuộc tính | Nhóm | Số hồ sơ | Tỷ lệ duyệt | AUC | PD dự báo − tỷ lệ thật |
+| --- | --- | --- | --- | --- | --- |
+| Giới tính | F | 40.560 | 91,4% | 0,788 | +0,10 điểm % |
+| Giới tính | M | 20.940 | 84,6% | 0,794 | −0,10 điểm % |
+| Tuổi | <25 | 2.392 | 77,1% | 0,746 | **+1,29 điểm %** |
+| Tuổi | 25-34 | 14.368 | 82,4% | 0,792 | +0,24 điểm % |
+| Tuổi | 35-44 | 16.888 | 88,9% | 0,799 | −0,07 điểm % |
+| Tuổi | 45-54 | 14.039 | 91,6% | 0,800 | −0,25 điểm % |
+| Tuổi | 55-64 | 12.165 | 95,4% | 0,755 | +0,03 điểm % |
+| Tuổi | 65+ | 1.650 | 98,7% | 0,754 | −0,12 điểm % |
+
+Hai hồ sơ giới tính `XNA` nằm ở nhóm Unknown, không đủ mẫu để kết luận. Nam bị từ chối nhiều hơn nữ 6,8 điểm % nhưng xác suất khớp thực tế ở cả hai nhóm, nên chênh lệch đến từ rủi ro thật chứ không phải mô hình định giá sai. **Nhóm dưới 25 tuổi bị dự báo rủi ro cao hơn thực tế 1,3 điểm %** và AUC thấp nhất (0,746): đây là nhóm bị định giá bất lợi một cách có hệ thống. Theo phạm vi dự án, kết quả này chỉ đo và công bố, không khắc phục.
+
+SHAP (`no_ext_source`, trên tập train): theo nhóm đặc trưng, application 36,9%, toàn lịch sử 30,8%, cửa sổ thời gian 24,3%, tỷ lệ 8,1%. Năm đặc trưng có mean |SHAP| lớn nhất: `CODE_GENDER` (0,152), `ORGANIZATION_TYPE`, `APP_CREDIT_GOODS_RATIO`, `BURO_DEBT_CREDIT_RATIO_MAX`, `APP_CREDIT_ANNUITY_RATIO`; `AGE_YEARS` đứng thứ sáu. **Giới tính và tuổi là hai trong sáu đặc trưng mạnh nhất của mô hình nội bộ**: đây là kết quả cần công bố cùng phần công bằng, không phải lý do để sửa mô hình (đã đóng băng). Kết quả ghi ở `data/quality/shap_*_no_ext_source.parquet` và MLflow.
+
+Hình cho tài liệu (mục 4) nằm trong `notebooks/03_model_training.ipynb`, mục "Holdout Evaluation (Task 11)": bảng chỉ số, bảng decile holdout (tỷ lệ vỡ nợ giảm đơn điệu từ decile 1 đến 10) và reliability diagram holdout (`reports/figures/holdout_reliability_v1_full.png`, các điểm nằm sát đường 45°). Notebook chỉ đọc kết quả, không tính lại mô hình.
 
 - Đọc nhãn holdout qua cơ chế một lần có sẵn của Task 5 (`read_holdout_labels`). Mô hình chấm điểm xong mới đọc nhãn, nên lỗi mô hình hay ma trận không làm mất lượt đọc.
 - Một lần đọc chấm cả `full` lẫn `no_ext_source`, và đo công bằng luôn từ cùng dự đoán. `fairness.py` không còn entry point riêng; `make evaluate` gọi `holdout_report` rồi `explain`.
 - SHAP dùng TreeSHAP của LightGBM (`pred_contrib`) trên tập train của `no_ext_source`, không đụng holdout.
-- **Task 10 phải ghi ra** `data/models/frozen_model_v1_<cấu hình>.joblib`, là một `FrozenModel` (`src/hcr/modeling/frozen.py`) gồm: estimator LightGBM, bộ hiệu chỉnh isotonic, danh sách cột, danh mục của cột phân loại, ngưỡng, AUC CV và id run MLflow. `make evaluate` đọc file này; thiếu file thì dừng trước khi đọc holdout.
+- `make evaluate` ghép các sản phẩm của Task 10 thành `FrozenModel` (`src/hcr/modeling/frozen.py`): `calibrated_model_v1_<cấu hình>.joblib` (bộ phân loại đã hiệu chỉnh và schema cột), `threshold_selection_v1_<cấu hình>.json` (ngưỡng), cùng AUC CV và id run từ MLflow. Thiếu file nào thì dừng trước khi đọc holdout.
 
 ---
 
@@ -533,6 +570,27 @@ Nếu Task 10 chưa xong, dùng tạm dự đoán OOF của Task 9 và thay khi 
 - `Fact_Application` trong SQL Server có đúng 307.511 dòng.
 - Mọi khóa ngoại đều khớp với bảng Dim, và khóa chính, khóa ngoại thật đã được tạo.
 - Chạy lại `make serve` lần hai không làm hỏng bảng đang có.
+
+**Tiến độ (07/12/2026).** `make serve` gồm ba bước: `score_applications`, `build_star`, `load_sqlserver`.
+
+- `hcr.modeling.score_applications` ghi `data/models/scored_applications_v1_full.parquet`, mỗi hồ sơ một dòng. Hồ sơ train lấy dự đoán OOF đã hiệu chỉnh của Task 10. Hồ sơ holdout được mô hình đóng băng chấm điểm; bước này chỉ đọc đặc trưng, không đọc nhãn, nên không tính là một lần mở holdout.
+- `build_star` nối dự đoán vào `Fact_Application`: 307.511 dòng, `PD_Predicted`, `CreditScore`, `Model_Version` không null, `RiskBandKey` không còn `-1`. Thiếu dự đoán cho hồ sơ nào thì dừng.
+- Tỷ lệ vỡ nợ thực tế theo hạng A–E: 0,3% · 1,8% · 5,5% · 16,0% · 39,0%.
+- `hcr.serving.model_results` dựng các bảng giai đoạn B của [DASHBOARD_PLAN.md](DASHBOARD_PLAN.md):
+
+  | # | Bảng | Dòng | Nội dung |
+  | --- | --- | --- | --- |
+  | B2 | cột `DecileKey` trong `Fact_Application` | 307.511 | 1 là decile rủi ro nhất; điểm cắt tính trên dự đoán OOF của train |
+  | B3 | `Fact_ModelMetrics` | 16 | AUC (kèm CI), PR-AUC, Brier, KS cho CV và Holdout, hai cấu hình |
+  | B4 | `Fact_ShapGlobal` | 534 | `no_ext_source`, xếp hạng theo mean \|SHAP\|, kèm `SourcePrefix` và `Family` |
+  | B5 | `Fact_ThresholdCurve` | 120 | OOF (ngoài fold hiệu chỉnh) và Holdout × 60 ngưỡng; khóa ngoại tới `Dim_Threshold` |
+  | B6 | `Fact_FairnessMetrics` | 10 | thêm 9 dòng holdout (giới, nhóm tuổi) vào dòng GenderProxy |
+  | B7 | `Fact_ShapLocal` | 184.506 | top 3 lý do tăng rủi ro cho mỗi hồ sơ holdout, mô hình `full`; loại mọi đặc trưng truy về giới tính hoặc tuổi |
+  | B8 | `Fact_LeakageChecks` | 541 | thêm 5 dòng `Ablation` kèm cột `DeltaAUC` |
+
+  Các bảng độc lập đọc từ file SQL trong `src/hcr/serving/sql/`. KS holdout và đường ngưỡng holdout đọc `TARGET` của holdout để báo cáo sau khi đã đóng băng, không ra quyết định nào; đây cũng là cột `TARGET` mà `Fact_Application` đã mang cho trang Chất lượng mô hình.
+- Dựng mart hai lần: `Fact_Application`, mọi `Dim_*` dùng cho dashboard và 7 bảng kết quả giống hệt từng byte. `Fact_BureauLoan` cũng giống sau khi thêm `ORDER BY`. Còn hai bảng Task 12 nằm ngoài dashboard chưa đạt luật số 3 của CLAUDE.md: `Dim_Customer` cùng nội dung nhưng khác byte (cách DuckDB chia row group khi chạy song song), `Fact_PreviousApplication` lệch tới khoảng 6e-9 ở bốn cột tổng/trung bình số thực (`SUM` song song phụ thuộc thứ tự cộng). Cách sửa khả dĩ: chạy hai câu này với `SET threads = 1`, đổi lại build chậm hơn.
+- **Chưa nạp SQL Server.** Docker Desktop không khởi động được: `wsl -d docker-desktop` báo `HCS_E_SERVICE_NOT_AVAILABLE`, dịch vụ `vmcompute` không tồn tại, tức tính năng Virtual Machine Platform của Windows chưa bật (ảo hóa trong BIOS đã bật). Cách sửa: mở PowerShell quyền Administrator, chạy `dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart`, khởi động lại máy, rồi chạy `make mssql-up` và `make serve`. Hai test tích hợp SQL Server vẫn skip vì lý do này.
 
 ---
 

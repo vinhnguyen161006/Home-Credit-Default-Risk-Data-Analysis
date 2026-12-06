@@ -22,6 +22,10 @@ from hcr.serving.load_sqlserver import NON_NULL_COLUMNS, infer_string_column_len
 from serving_fixtures import (
     EXT_SOURCE_BAND_COUNT,
     FIRST_ID,
+    FIXTURE_MODEL_VERSION,
+    FIXTURE_PD,
+    FIXTURE_RISK_BAND_KEY,
+    FIXTURE_SCORE,
     OTHER_LABEL,
     THRESHOLD_ROW_COUNT,
     build,
@@ -126,7 +130,7 @@ def test_mart_preserves_child_only_and_balance_only_keys(tmp_path: Path) -> None
     assert [row[0] for row in previous_keys] == [701, 702, 703]
 
 
-def test_mart_leaves_model_columns_empty_and_risk_band_unknown(tmp_path: Path) -> None:
+def test_mart_fills_model_columns_from_predictions(tmp_path: Path) -> None:
     _, output_dir = build(tmp_path)
 
     rows = query_parquet(
@@ -136,7 +140,14 @@ def test_mart_leaves_model_columns_empty_and_risk_band_unknown(tmp_path: Path) -
         "SK_ID_CURR",
     )
 
-    assert all(row[:3] == (None, None, None) and row[3] == -1 for row in rows)
+    expected = (FIXTURE_PD, FIXTURE_SCORE, FIXTURE_MODEL_VERSION, FIXTURE_RISK_BAND_KEY)
+    assert rows
+    assert all(row == expected for row in rows)
+
+
+def test_mart_rejects_application_without_prediction(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="has no prediction"):
+        build(tmp_path, scored_ids=[FIRST_ID])
 
 
 def test_mart_build_is_byte_identical_across_runs(tmp_path: Path) -> None:
@@ -442,10 +453,58 @@ def test_threshold_dimension_has_no_unknown_member(tmp_path: Path) -> None:
 def test_mart_copies_independent_fact_tables(tmp_path: Path) -> None:
     counts, output_dir = build(tmp_path)
 
-    assert counts["Fact_LeakageChecks"] == 1
+    assert counts["Fact_LeakageChecks"] == 3
     assert counts["Fact_FeatureIV"] == 1
-    assert counts["Fact_FairnessMetrics"] == 1
-    assert query_parquet(output_dir, "Fact_FairnessMetrics", '"Group"', "Attribute") == [("All",)]
+    assert counts["Fact_FairnessMetrics"] == 3
+    assert counts["Fact_ModelMetrics"] == 2
+    assert counts["Fact_ThresholdCurve"] == 2
+    assert counts["Fact_ShapGlobal"] == 1
+    assert counts["Fact_ShapLocal"] == 2
+    groups = query_parquet(output_dir, "Fact_FairnessMetrics", 'Dataset, "Group"', "Dataset")
+    assert sorted(groups) == [("Holdout", "F"), ("Holdout", "Unknown"), ("TrainCV", "All")]
+
+
+def test_ablation_rows_join_leakage_checks_with_delta(tmp_path: Path) -> None:
+    _, output_dir = build(tmp_path)
+
+    rows = query_parquet(
+        output_dir, "Fact_LeakageChecks", "CheckType, Feature, Rank, DeltaAUC", "CheckType, Rank"
+    )
+
+    assert [row for row in rows if row[0] == "Ablation"] == [
+        ("Ablation", "EXT_SOURCE_2", 1, 0.01),
+        ("Ablation", "EXT_SOURCE_3", 2, 0.005),
+    ]
+    assert all(row[3] is None for row in rows if row[0] == "UnivariateAUC")
+
+
+def test_single_class_fairness_group_stores_null_auc(tmp_path: Path) -> None:
+    _, output_dir = build(tmp_path)
+
+    rows = query_parquet(
+        output_dir, "Fact_FairnessMetrics", '"Group", AUC, CI_Low, CI_High', '"Group"'
+    )
+
+    assert ("Unknown", None, None, None) in rows
+
+
+def test_threshold_curve_keys_exist_in_threshold_dimension(tmp_path: Path) -> None:
+    _, output_dir = build(tmp_path)
+    connection = duckdb.connect()
+    try:
+        orphans = connection.execute(
+            "SELECT COUNT(*) FROM read_parquet(?) AS curve "
+            "LEFT JOIN read_parquet(?) AS dim ON curve.Threshold = dim.Threshold "
+            "WHERE dim.Threshold IS NULL",
+            [
+                str(output_dir / "Fact_ThresholdCurve.parquet"),
+                str(output_dir / "Dim_Threshold.parquet"),
+            ],
+        ).fetchone()
+    finally:
+        connection.close()
+
+    assert orphans == (0,)
 
 
 def test_suspicious_univariate_row_blocks_the_mart(tmp_path: Path) -> None:
@@ -624,9 +683,16 @@ def test_leakage_checks_split_feature_into_family_and_window(tmp_path: Path) -> 
         ),
     )
 
-    rows = query_parquet(
-        output_dir, "Fact_LeakageChecks", "Feature, MetricFamily, WindowMonths", "Feature"
-    )
+    rows = [
+        row[1:]
+        for row in query_parquet(
+            output_dir,
+            "Fact_LeakageChecks",
+            "CheckType, Feature, MetricFamily, WindowMonths",
+            "Feature",
+        )
+        if row[0] == "UnivariateAUC"
+    ]
 
     assert rows == [
         ("INST_IS_LATE_MEAN_MEAN", "INST_IS_LATE_MEAN_MEAN", None),

@@ -41,7 +41,6 @@ HOLDOUT_IDS_FILENAME: Final = "holdout_ids.parquet"
 HOLDOUT_USAGE_FILENAME: Final = "holdout_usage.json"
 PARQUET_SUFFIX: Final = ".parquet"
 MANIFEST_SUFFIX: Final = ".manifest.json"
-JOBLIB_SUFFIX: Final = ".joblib"
 
 PACKAGE_DIR: Final = Path(__file__).resolve().parent
 
@@ -187,11 +186,6 @@ def ablation_results_path(version: str, configuration: str) -> Path:
     return models_dir() / f"ablation_{version}_{configuration}{PARQUET_SUFFIX}"
 
 
-def frozen_model_path(version: str, configuration: str) -> Path:
-    """Return the frozen model, calibrator and threshold written at the end of Task 10."""
-    return models_dir() / f"frozen_model_{version}_{configuration}{JOBLIB_SUFFIX}"
-
-
 def holdout_results_path() -> Path:
     """Return the holdout acceptance numbers for both configurations."""
     return quality_dir() / f"holdout_results{PARQUET_SUFFIX}"
@@ -200,6 +194,26 @@ def holdout_results_path() -> Path:
 def fairness_results_path() -> Path:
     """Return the three fairness measures per protected group, measured on the holdout."""
     return quality_dir() / f"fairness_holdout{PARQUET_SUFFIX}"
+
+
+def model_metrics_path() -> Path:
+    """Return CV and holdout metrics with intervals, for Fact_ModelMetrics."""
+    return quality_dir() / f"model_metrics{PARQUET_SUFFIX}"
+
+
+def threshold_report_path() -> Path:
+    """Return approval counts and cost bases per dashboard threshold, for Fact_ThresholdCurve."""
+    return quality_dir() / f"threshold_report{PARQUET_SUFFIX}"
+
+
+def shap_global_report_path() -> Path:
+    """Return the global SHAP ranking with source prefix and rank, for Fact_ShapGlobal."""
+    return quality_dir() / f"shap_global_report{PARQUET_SUFFIX}"
+
+
+def shap_local_path() -> Path:
+    """Return the top SHAP reasons per holdout application, for Fact_ShapLocal."""
+    return quality_dir() / f"shap_local_holdout{PARQUET_SUFFIX}"
 
 
 def shap_global_path(configuration: str) -> Path:
@@ -270,6 +284,11 @@ def decile_table_path(version: str, configuration: str) -> Path:
 def scored_oof_path(version: str, configuration: str) -> Path:
     """Return scored out-of-fold predictions for downstream serving joins."""
     return models_dir() / f"scored_oof_{version}_{configuration}{PARQUET_SUFFIX}"
+
+
+def scored_applications_path(version: str, configuration: str) -> Path:
+    """Return one prediction per application, training OOF plus holdout, for serving."""
+    return models_dir() / f"scored_applications_{version}_{configuration}{PARQUET_SUFFIX}"
 
 
 def mart_dir() -> Path:

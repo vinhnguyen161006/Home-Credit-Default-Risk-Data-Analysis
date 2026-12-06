@@ -103,7 +103,7 @@ def test_compute_shap_values_ranks_signal_above_noise(frozen_case: FrozenCase) -
     values = compute_shap_values(
         frozen_case.model, frozen_case.features, frozen_case.labels, SAMPLE_ROWS, SEED
     )
-    assert values.shape == (SAMPLE_ROWS, len(frozen_case.model.feature_columns))
+    assert values.shape == (SAMPLE_ROWS, len(frozen_case.model.artifact.feature_columns))
     signal, noise = np.abs(values[:, :2]).mean(axis=0)
     assert signal > noise
 

@@ -97,6 +97,8 @@ gender-proxy:
 dashboard-inputs: leakage iv gender-proxy
 
 serve:
+	$(PY) -m hcr.modeling.score_applications
+	$(PY) -m hcr.serving.model_results
 	$(PY) -m hcr.serving.build_star
 	$(PY) -m hcr.serving.load_sqlserver
 

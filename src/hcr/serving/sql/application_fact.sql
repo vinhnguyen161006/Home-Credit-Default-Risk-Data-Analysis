@@ -160,7 +160,7 @@ SELECT
     COALESCE(dim_family_status.FamilyKey, -1) AS FamilyKey,
     COALESCE(dim_age_band.AgeBandKey, -1) AS AgeBandKey,
     COALESCE(dim_income_band.IncomeBandKey, -1) AS IncomeBandKey,
-    CAST(-1 AS INTEGER) AS RiskBandKey,
+    CAST(COALESCE(predictions.RiskBandKey, -1) AS INTEGER) AS RiskBandKey,
     COALESCE(dim_gender.GenderKey, -1) AS GenderKey,
     COALESCE(dim_income_type.IncomeTypeKey, -1) AS IncomeTypeKey,
     COALESCE(dim_ext_source_band.ExtSourceBandKey, -1) AS ExtSourceBandKey,
@@ -218,11 +218,14 @@ SELECT
     history_bands.INST_IS_LATE_MEAN_MEAN,
     history_bands.CC_UTILIZATION_MEAN_MEAN,
     app.TARGET,
-    NULL::DOUBLE AS PD_Predicted,
-    NULL::INTEGER AS CreditScore,
-    NULL::VARCHAR AS Model_Version,
+    CAST(predictions.PD_Predicted AS DOUBLE) AS PD_Predicted,
+    CAST(predictions.CreditScore AS INTEGER) AS CreditScore,
+    predictions.Model_Version,
+    CAST(predictions.DecileKey AS TINYINT) AS DecileKey,
     CAST(holdout.SK_ID_CURR IS NOT NULL AS TINYINT) AS IsHoldout
 FROM application_bands AS app
+LEFT JOIN source_predictions AS predictions
+    ON app.SK_ID_CURR = predictions.SK_ID_CURR
 LEFT JOIN application_ext_source AS ext_source
     ON app.SK_ID_CURR = ext_source.SK_ID_CURR
 LEFT JOIN income_type_groups

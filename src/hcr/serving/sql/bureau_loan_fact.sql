@@ -54,3 +54,4 @@ LEFT JOIN bureau_balance_by_loan
     ON loan_ids.SK_ID_BUREAU = bureau_balance_by_loan.SK_ID_BUREAU
 LEFT JOIN dim_customer
     ON source_bureau.SK_ID_CURR = dim_customer.SK_ID_CURR
+ORDER BY loan_ids.SK_ID_BUREAU

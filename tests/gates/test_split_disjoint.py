@@ -16,6 +16,7 @@ import polars as pl
 import pytest
 
 from hcr.config import EXPECTED_APPLICATION_ROWS, load_model_config
+from hcr.features import build as feature_build
 from hcr.split.make_holdout import (
     EXPECTED_HOLDOUT_ROWS,
     HoldoutReadError,
@@ -145,13 +146,23 @@ def test_split_rejects_label_values_outside_zero_and_one() -> None:
         stratified_split(identifiers, labels, 0.2, SYNTHETIC_SEED)
 
 
-def test_feature_build_fails_without_holdout_file() -> None:
-    """TODO Step 5 raises when the holdout file is absent.
+def test_feature_build_fails_without_holdout_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Step 5 raises when the holdout file is absent, before aggregating anything.
 
-    The ordering constraint, asserted from the other side. The message should name step 4, since
+    The ordering constraint, asserted from the other side. The message names step 4, since
     the realistic cause is running the steps out of order.
     """
-    raise NotImplementedError
+
+    def fail_if_aggregation_starts(*_: object) -> tuple[Path, ...]:
+        raise AssertionError("Features were aggregated before the holdout split existed")
+
+    monkeypatch.setattr(feature_build, "holdout_ids_path", lambda: tmp_path / "absent.parquet")
+    monkeypatch.setattr(feature_build, "build_features", fail_if_aggregation_starts)
+
+    with pytest.raises(FileNotFoundError, match="step 4"):
+        feature_build.run()
 
 
 def _labelled_applications() -> tuple[pl.DataFrame, pl.Series]:

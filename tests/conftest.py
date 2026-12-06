@@ -19,14 +19,17 @@ from typing import Final, NamedTuple
 import duckdb
 import numpy as np
 import numpy.typing as npt
-import pandas as pd
 import polars as pl
 import pytest
 from lightgbm import LGBMClassifier
-from sklearn.isotonic import IsotonicRegression
+from sklearn.pipeline import Pipeline
 
 from hcr.config import ID_COLUMN, LABEL_COLUMN
+from hcr.modeling.calibrate import fit_calibrator
+from hcr.modeling.calibrated_artifact import CalibratedModelArtifact
 from hcr.modeling.frozen import FrozenModel
+from hcr.modeling.pipeline import ESTIMATOR_STEP
+from hcr.modeling.train import prepare_lightgbm_frame
 
 SKELETON_SKIP_REASON: Final = "skeleton: not implemented yet"
 
@@ -517,6 +520,7 @@ FROZEN_POSITIVE_RATE: Final = 0.2
 FROZEN_THRESHOLD: Final = 0.3
 FROZEN_CV_AUC: Final = 0.78
 FROZEN_TREES: Final = 30
+FROZEN_FITTING_SHARE: Final = 0.6
 FROZEN_CONTRACT_TYPES: Final = ("Cash loans", "Revolving loans")
 FROZEN_FEATURE_COLUMNS: Final = ("APP_SIGNAL", "APP_NOISE", "NAME_CONTRACT_TYPE")
 
@@ -547,22 +551,29 @@ def frozen_case() -> FrozenCase:
             "NAME_CONTRACT_TYPE": rng.choice(FROZEN_CONTRACT_TYPES, size=FROZEN_ROWS),
         }
     )
-    model_input = features.select(FROZEN_FEATURE_COLUMNS).to_pandas()
-    model_input["NAME_CONTRACT_TYPE"] = pd.Categorical(
-        model_input["NAME_CONTRACT_TYPE"], categories=list(FROZEN_CONTRACT_TYPES)
+    categories = {"NAME_CONTRACT_TYPE": FROZEN_CONTRACT_TYPES}
+    model_input = prepare_lightgbm_frame(features, FROZEN_FEATURE_COLUMNS, categories)
+    fitting_rows = int(FROZEN_ROWS * FROZEN_FITTING_SHARE)
+    pipeline = Pipeline(
+        [
+            (
+                ESTIMATOR_STEP,
+                LGBMClassifier(n_estimators=FROZEN_TREES, random_state=FIXTURE_SEED, verbose=-1),
+            )
+        ]
+    ).fit(model_input.iloc[:fitting_rows], labels[:fitting_rows])
+    identifiers = features.get_column(ID_COLUMN).to_numpy()
+    classifier = fit_calibrator(
+        pipeline,
+        model_input.iloc[fitting_rows:],
+        labels[fitting_rows:],
+        identifiers[:fitting_rows],
+        identifiers[fitting_rows:],
     )
-    estimator = LGBMClassifier(
-        n_estimators=FROZEN_TREES, random_state=FIXTURE_SEED, verbose=-1
-    ).fit(model_input, labels)
-    raw = estimator.predict_proba(model_input)[:, 1]
-    calibrator = IsotonicRegression(out_of_bounds="clip").fit(raw, labels)
     model = FrozenModel(
         configuration="full",
         model_version="test",
-        feature_columns=FROZEN_FEATURE_COLUMNS,
-        categories={"NAME_CONTRACT_TYPE": FROZEN_CONTRACT_TYPES},
-        estimator=estimator,
-        calibrator=calibrator,
+        artifact=CalibratedModelArtifact(classifier, FROZEN_FEATURE_COLUMNS, categories),
         threshold=FROZEN_THRESHOLD,
         cv_auc=FROZEN_CV_AUC,
         training_run_id="test-run",

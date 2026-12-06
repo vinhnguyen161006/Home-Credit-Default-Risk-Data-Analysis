@@ -52,7 +52,6 @@ from hcr.paths import (
     ensure_parent,
     fairness_results_path,
     features_path,
-    frozen_model_path,
     holdout_ids_path,
     holdout_results_path,
     holdout_usage_path,
@@ -280,10 +279,7 @@ def run(force: bool = False, reason: str | None = None) -> HoldoutEvaluation:
         HoldoutLeakageError: If a configuration exceeds LEAKAGE_ALARM_AUC, after writing.
     """
     model_config = load_model_config()
-    models = {
-        configuration: load_frozen_model(frozen_model_path(FEATURE_VERSION, configuration))
-        for configuration in CONFIGURATIONS
-    }
+    models = {configuration: load_frozen_model(configuration) for configuration in CONFIGURATIONS}
     holdout_ids = load_holdout_ids(holdout_ids_path())
     holdout_features = {
         configuration: select_holdout_rows(
