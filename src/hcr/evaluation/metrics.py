@@ -99,10 +99,9 @@ def decile_lift(
 ) -> npt.NDArray[np.float64]:
     """Return the observed default rate per predicted-risk decile.
 
-    TODO:
-        - Rank descending so decile 1 is the riskiest, matching the report.
-        - Return the rates only; the full table with cumulative shares belongs to
-          modeling.threshold, which owns the decile acceptance condition.
+    Decile 1 is the riskiest, matching the report. Only the rates are returned; the
+    full table with cumulative shares belongs to modeling.threshold, which owns the
+    decile acceptance condition.
 
     Raises:
         ValueError: If there are fewer rows than deciles, which would leave a decile
@@ -122,10 +121,8 @@ def calibration_gap(probabilities: npt.NDArray[np.float64], labels: npt.NDArray[
     slice. Positive means overstated. Sliced by gender and age band, this same
     quantity performs the third fairness check.
 
-    TODO:
-        - Return a signed value in probability units; the direction is the point.
-        - Let the caller convert to percentage points for display. Mixing units
-          between computation and presentation is how a 0.07 ends up labelled as
-          7 percentage points.
+    The value is signed and in probability units, because the direction is the point.
+    The caller converts to percentage points for display: mixing units between
+    computation and presentation is how a 0.07 ends up labelled as 7 percentage points.
     """
     return float(probabilities.mean() - labels.mean())
