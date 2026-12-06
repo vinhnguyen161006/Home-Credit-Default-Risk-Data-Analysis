@@ -143,6 +143,7 @@ FACT_TABLES: Final = (
     *INDEPENDENT_FACT_FILES,
 )
 MART_TABLES: Final = (*DIMENSION_TABLES, *FACT_TABLES)
+SINGLE_THREADED_FACTS: Final = frozenset({"Fact_PreviousApplication"})
 DIMENSION_SQL_VIEWS: Final = {
     "Dim_Customer": "dim_customer",
     "Dim_Occupation": "dim_occupation",
@@ -326,6 +327,25 @@ def _copy_query(connection: duckdb.DuckDBPyConnection, query: str, destination: 
     )
 
 
+def _copy_query_single_threaded(
+    connection: duckdb.DuckDBPyConnection, query: str, destination: Path
+) -> None:
+    """Copy a query on one thread, so a rebuild writes byte-identical Parquet.
+
+    Parallel floating-point SUM adds partial results in scheduling order, and the
+    parallel Parquet writer cuts row groups in arrival order. Either one makes two
+    builds of the same input differ, which breaks the byte-identical rerun rule.
+    """
+    setting = connection.execute("SELECT current_setting('threads')").fetchone()
+    if setting is None:
+        raise ValueError("DuckDB did not report its thread setting")
+    connection.execute("SET threads = 1")
+    try:
+        _copy_query(connection, query, destination)
+    finally:
+        connection.execute(f"SET threads = {int(setting[0])}")
+
+
 def _read_sql(filename: str) -> str:
     path = serving_sql_dir() / filename
     if not path.is_file():
@@ -353,7 +373,7 @@ def _register_category_dimensions(connection: duckdb.DuckDBPyConnection) -> None
 
 
 def _write_customer_dimension(connection: duckdb.DuckDBPyConnection, path: Path) -> int:
-    _copy_query(connection, _read_sql("customer_dimension.sql"), path)
+    _copy_query_single_threaded(connection, _read_sql("customer_dimension.sql"), path)
     _register_customer_dimension(connection, path)
     return _count_rows(connection, path)
 
@@ -473,7 +493,10 @@ def build_mart(
             _register_category_dimensions(connection)
 
             for table, filename, _, _ in GRAIN_FACTS:
-                _copy_query(connection, _read_sql(filename), temporary_dir / f"{table}.parquet")
+                copy = (
+                    _copy_query_single_threaded if table in SINGLE_THREADED_FACTS else _copy_query
+                )
+                copy(connection, _read_sql(filename), temporary_dir / f"{table}.parquet")
             row_counts.update(
                 _validate_grain_facts(connection, temporary_dir, expected_application_rows)
             )

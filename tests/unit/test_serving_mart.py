@@ -10,7 +10,7 @@ import duckdb
 import polars as pl
 import pytest
 
-from hcr.serving.build_star import build_mart
+from hcr.serving.build_star import _copy_query_single_threaded, build_mart
 from hcr.serving.dimensions import (
     EDUCATION_ORDER,
     build_dimension_frame,
@@ -699,3 +699,15 @@ def test_leakage_checks_split_feature_into_family_and_window(tmp_path: Path) -> 
         ("INST_IS_LATE_MEAN_MEAN_24M", "INST_IS_LATE_MEAN_MEAN", 24),
         ("INST_IS_LATE_MEAN_MEAN_3M", "INST_IS_LATE_MEAN_MEAN", 3),
     ]
+
+
+def test_single_threaded_copy_restores_the_thread_setting(tmp_path: Path) -> None:
+    connection = duckdb.connect()
+    connection.execute("SET threads = 3")
+    destination = tmp_path / "copied.parquet"
+
+    _copy_query_single_threaded(connection, "SELECT 1 AS value", destination)
+
+    assert connection.execute("SELECT current_setting('threads')").fetchone() == (3,)
+    assert destination.is_file()
+    connection.close()
