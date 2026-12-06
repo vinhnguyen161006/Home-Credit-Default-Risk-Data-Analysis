@@ -48,7 +48,7 @@ Nói cách khác, khung đã dựng xong, việc còn lại là viết phần ru
 | 8 | Mô hình mốc | 4 (và file tỷ lệ của Task 6) | `make baselines` | xong |
 | 9 | Mô hình chính | **7**, 8 | `uv run -m hcr.modeling.train` | xong |
 | 10 | Hiệu chỉnh, chọn ngưỡng, quy điểm | 9 | `make train` | chưa |
-| 11 | Đánh giá cuối trên holdout | **10 (đã đóng băng)** | `make evaluate` | chưa |
+| 11 | Đánh giá cuối trên holdout | **10 (đã đóng băng)** | `make evaluate` | code xong, chờ Task 10 để chạy trên holdout |
 | 12 | Kho dữ liệu cho báo cáo | 10 (tạm dùng dự đoán OOF của Task 9) | `make mssql-up`, `make serve` | chưa |
 | 13 | Dashboard, tài liệu, nối pipeline | 11, 12 | `make readme`, `make all` | chưa |
 
@@ -475,6 +475,13 @@ Hai điểm lệch so với mục tiêu, đều nằm trong khoảng chấp nh�
 - AUC holdout của bản `full` trong khoảng 0,74–0,80, kèm khoảng tin cậy. Nếu vượt thì phải có giải trình.
 - `holdout_usage.json` chỉ có một bản ghi.
 - Đã có kết quả ba phép đo công bằng.
+
+**Tiến độ (06/12/2026).** Đã viết `holdout_report.py`, `fairness.py`, `explain.py` kèm test trên dữ liệu mẫu (`test_holdout_report.py`, `test_fairness.py`, `test_explain.py`). **Holdout chưa được mở.**
+
+- Đọc nhãn holdout qua cơ chế một lần có sẵn của Task 5 (`read_holdout_labels`). Mô hình chấm điểm xong mới đọc nhãn, nên lỗi mô hình hay ma trận không làm mất lượt đọc.
+- Một lần đọc chấm cả `full` lẫn `no_ext_source`, và đo công bằng luôn từ cùng dự đoán. `fairness.py` không còn entry point riêng; `make evaluate` gọi `holdout_report` rồi `explain`.
+- SHAP dùng TreeSHAP của LightGBM (`pred_contrib`) trên tập train của `no_ext_source`, không đụng holdout.
+- **Task 10 phải ghi ra** `data/models/frozen_model_v1_<cấu hình>.joblib`, là một `FrozenModel` (`src/hcr/modeling/frozen.py`) gồm: estimator LightGBM, bộ hiệu chỉnh isotonic, danh sách cột, danh mục của cột phân loại, ngưỡng, AUC CV và id run MLflow. `make evaluate` đọc file này; thiếu file thì dừng trước khi đọc holdout.
 
 ---
 

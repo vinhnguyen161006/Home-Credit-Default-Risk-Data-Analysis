@@ -19,8 +19,14 @@ from typing import Final, NamedTuple
 import duckdb
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 import polars as pl
 import pytest
+from lightgbm import LGBMClassifier
+from sklearn.isotonic import IsotonicRegression
+
+from hcr.config import ID_COLUMN, LABEL_COLUMN
+from hcr.modeling.frozen import FrozenModel
 
 SKELETON_SKIP_REASON: Final = "skeleton: not implemented yet"
 
@@ -504,3 +510,61 @@ def duckdb_connection() -> Iterator[duckdb.DuckDBPyConnection]:
     connection = duckdb.connect(":memory:")
     yield connection
     connection.close()
+
+
+FROZEN_ROWS: Final = 1200
+FROZEN_POSITIVE_RATE: Final = 0.2
+FROZEN_THRESHOLD: Final = 0.3
+FROZEN_CV_AUC: Final = 0.78
+FROZEN_TREES: Final = 30
+FROZEN_CONTRACT_TYPES: Final = ("Cash loans", "Revolving loans")
+FROZEN_FEATURE_COLUMNS: Final = ("APP_SIGNAL", "APP_NOISE", "NAME_CONTRACT_TYPE")
+
+
+@dataclass(frozen=True)
+class FrozenCase:
+    """A small fitted FrozenModel with the rows it was trained on."""
+
+    model: FrozenModel
+    features: pl.DataFrame
+    labels: pl.Series
+
+
+@pytest.fixture
+def frozen_case() -> FrozenCase:
+    """A LightGBM model with an isotonic calibrator on one signal and one noise column.
+
+    APP_SIGNAL is the label plus noise and APP_NOISE is pure noise, so explanations
+    must rank the signal first. NAME_CONTRACT_TYPE exercises the categorical path.
+    """
+    rng = np.random.default_rng(FIXTURE_SEED)
+    labels = (rng.uniform(size=FROZEN_ROWS) < FROZEN_POSITIVE_RATE).astype(np.int64)
+    features = pl.DataFrame(
+        {
+            ID_COLUMN: np.arange(1, FROZEN_ROWS + 1),
+            "APP_SIGNAL": labels + rng.normal(size=FROZEN_ROWS),
+            "APP_NOISE": rng.normal(size=FROZEN_ROWS),
+            "NAME_CONTRACT_TYPE": rng.choice(FROZEN_CONTRACT_TYPES, size=FROZEN_ROWS),
+        }
+    )
+    model_input = features.select(FROZEN_FEATURE_COLUMNS).to_pandas()
+    model_input["NAME_CONTRACT_TYPE"] = pd.Categorical(
+        model_input["NAME_CONTRACT_TYPE"], categories=list(FROZEN_CONTRACT_TYPES)
+    )
+    estimator = LGBMClassifier(
+        n_estimators=FROZEN_TREES, random_state=FIXTURE_SEED, verbose=-1
+    ).fit(model_input, labels)
+    raw = estimator.predict_proba(model_input)[:, 1]
+    calibrator = IsotonicRegression(out_of_bounds="clip").fit(raw, labels)
+    model = FrozenModel(
+        configuration="full",
+        model_version="test",
+        feature_columns=FROZEN_FEATURE_COLUMNS,
+        categories={"NAME_CONTRACT_TYPE": FROZEN_CONTRACT_TYPES},
+        estimator=estimator,
+        calibrator=calibrator,
+        threshold=FROZEN_THRESHOLD,
+        cv_auc=FROZEN_CV_AUC,
+        training_run_id="test-run",
+    )
+    return FrozenCase(model=model, features=features, labels=pl.Series(LABEL_COLUMN, labels))

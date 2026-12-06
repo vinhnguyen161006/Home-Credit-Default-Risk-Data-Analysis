@@ -23,6 +23,7 @@ UNKNOWN_KEY: Final = -1
 UNKNOWN_SORT_ORDER: Final = 0
 
 AGE_BANDS: Final = ("<25", "25-34", "35-44", "45-54", "55-64", "65+")
+AGE_BAND_BREAKS: Final = (25, 35, 45, 55, 65)
 INCOME_BANDS: Final = ("<50K", "50K-<100K", "100K-<150K", "150K-<250K", "250K+")
 EDUCATION_ORDER: Final = (
     "Lower secondary",

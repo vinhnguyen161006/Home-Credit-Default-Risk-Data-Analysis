@@ -67,7 +67,6 @@ train: baselines
 
 evaluate:
 	$(PY) -m hcr.evaluation.holdout_report
-	$(PY) -m hcr.evaluation.fairness
 	$(PY) -m hcr.evaluation.explain
 
 leakage:

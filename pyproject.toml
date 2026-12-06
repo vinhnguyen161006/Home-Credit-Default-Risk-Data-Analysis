@@ -99,12 +99,14 @@ disallow_untyped_decorators = false
 [[tool.mypy.overrides]]
 module = [
     "duckdb.*",
+    "joblib.*",
     "lightgbm.*",
     "shap.*",
     "mlflow.*",
     "pandera.*",
     "pyarrow.*",
     "pyodbc.*",
+    "scipy.*",
     "sklearn.*",
 ]
 ignore_missing_imports = true

@@ -41,6 +41,7 @@ HOLDOUT_IDS_FILENAME: Final = "holdout_ids.parquet"
 HOLDOUT_USAGE_FILENAME: Final = "holdout_usage.json"
 PARQUET_SUFFIX: Final = ".parquet"
 MANIFEST_SUFFIX: Final = ".manifest.json"
+JOBLIB_SUFFIX: Final = ".joblib"
 
 PACKAGE_DIR: Final = Path(__file__).resolve().parent
 
@@ -184,6 +185,36 @@ def oof_predictions_path(version: str, configuration: str) -> Path:
 def ablation_results_path(version: str, configuration: str) -> Path:
     """Return the feature-ablation results for one model configuration."""
     return models_dir() / f"ablation_{version}_{configuration}{PARQUET_SUFFIX}"
+
+
+def frozen_model_path(version: str, configuration: str) -> Path:
+    """Return the frozen model, calibrator and threshold written at the end of Task 10."""
+    return models_dir() / f"frozen_model_{version}_{configuration}{JOBLIB_SUFFIX}"
+
+
+def holdout_results_path() -> Path:
+    """Return the holdout acceptance numbers for both configurations."""
+    return quality_dir() / f"holdout_results{PARQUET_SUFFIX}"
+
+
+def fairness_results_path() -> Path:
+    """Return the three fairness measures per protected group, measured on the holdout."""
+    return quality_dir() / f"fairness_holdout{PARQUET_SUFFIX}"
+
+
+def shap_global_path(configuration: str) -> Path:
+    """Return the global SHAP ranking for one configuration."""
+    return quality_dir() / f"shap_global_{configuration}{PARQUET_SUFFIX}"
+
+
+def shap_by_source_variable_path(configuration: str) -> Path:
+    """Return SHAP contributions summed to the original source variable."""
+    return quality_dir() / f"shap_source_variable_{configuration}{PARQUET_SUFFIX}"
+
+
+def shap_by_family_path(configuration: str) -> Path:
+    """Return SHAP contributions summed to the feature family."""
+    return quality_dir() / f"shap_family_{configuration}{PARQUET_SUFFIX}"
 
 
 def mart_dir() -> Path:
