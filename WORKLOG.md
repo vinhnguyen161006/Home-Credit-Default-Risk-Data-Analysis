@@ -6,9 +6,9 @@ Tài liệu liên quan: [CLAUDE.md](CLAUDE.md) (luật viết code) · [docs/](d
 
 ## 0. Hiện trạng
 
-Repo đã có đủ khung thư mục, file cấu hình YAML, file SQL và test. Tuy vậy, **cả 29 module Python trong `src/hcr/` và `reports/` mới là khung**: mỗi hàm đã có tên và docstring nhưng thân hàm chỉ `raise NotImplementedError`. Test tương ứng đang bị skip tự động (xem `tests/conftest.py`).
+Task 1–12 đã xong (07/12/2026): pipeline chạy từ CSV đến mart, mô hình đã đóng băng, holdout đã mở đúng một lần, và mart đã nạp vào SQL Server.
 
-Nói cách khác, khung đã dựng xong, việc còn lại là viết phần ruột. Mỗi task bên dưới chỉ rõ cần viết ruột cho file nào.
+Chỉ còn ba module khung, thuộc Task 13: `src/hcr/pipeline/run_all.py`, `src/hcr/pipeline/flow.py` và `reports/readme_fill.py`. Thân hàm của chúng vẫn chỉ `raise NotImplementedError`, và test tương ứng bị skip tự động (xem `tests/conftest.py`).
 
 ## 1. Nguyên tắc
 
@@ -49,7 +49,7 @@ Nói cách khác, khung đã dựng xong, việc còn lại là viết phần ru
 | 9 | Mô hình chính | **7**, 8 | `uv run -m hcr.modeling.train` | xong |
 | 10 | Hiệu chỉnh, chọn ngưỡng, quy điểm | 9 | `make train` | xong |
 | 11 | Đánh giá cuối trên holdout | **10 (đã đóng băng)** | `make evaluate` | xong (holdout đã mở 07/12/2026) |
-| 12 | Kho dữ liệu cho báo cáo | 10 (tạm dùng dự đoán OOF của Task 9) | `make mssql-up`, `make serve` | mart xong; chưa nạp SQL Server (Docker không chạy được) |
+| 12 | Kho dữ liệu cho báo cáo | 10, 11 | `make mssql-up`, `make serve` | xong (đã nạp SQL Server 07/12/2026) |
 | 13 | Dashboard, tài liệu, nối pipeline | 11, 12 | `make readme`, `make all` | chưa |
 
 Hai cặp task làm song song được: Task 8 song song với Task 6–7, và Task 12 song song với Task 9–10.
@@ -589,8 +589,13 @@ Nếu Task 10 chưa xong, dùng tạm dự đoán OOF của Task 9 và thay khi 
   | B8 | `Fact_LeakageChecks` | 541 | thêm 5 dòng `Ablation` kèm cột `DeltaAUC` |
 
   Các bảng độc lập đọc từ file SQL trong `src/hcr/serving/sql/`. KS holdout và đường ngưỡng holdout đọc `TARGET` của holdout để báo cáo sau khi đã đóng băng, không ra quyết định nào; đây cũng là cột `TARGET` mà `Fact_Application` đã mang cho trang Chất lượng mô hình.
-- Dựng mart hai lần: `Fact_Application`, mọi `Dim_*` dùng cho dashboard và 7 bảng kết quả giống hệt từng byte. `Fact_BureauLoan` cũng giống sau khi thêm `ORDER BY`. Còn hai bảng Task 12 nằm ngoài dashboard chưa đạt luật số 3 của CLAUDE.md: `Dim_Customer` cùng nội dung nhưng khác byte (cách DuckDB chia row group khi chạy song song), `Fact_PreviousApplication` lệch tới khoảng 6e-9 ở bốn cột tổng/trung bình số thực (`SUM` song song phụ thuộc thứ tự cộng). Cách sửa khả dĩ: chạy hai câu này với `SET threads = 1`, đổi lại build chậm hơn.
-- **Chưa nạp SQL Server.** Docker Desktop không khởi động được: `wsl -d docker-desktop` báo `HCS_E_SERVICE_NOT_AVAILABLE`, dịch vụ `vmcompute` không tồn tại, tức tính năng Virtual Machine Platform của Windows chưa bật (ảo hóa trong BIOS đã bật). Cách sửa: mở PowerShell quyền Administrator, chạy `dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart`, khởi động lại máy, rồi chạy `make mssql-up` và `make serve`. Hai test tích hợp SQL Server vẫn skip vì lý do này.
+- Dựng mart hai lần: cả 29 file giống hệt từng byte (luật số 3 của CLAUDE.md). Hai bảng trước đó lệch giữa các lần dựng: `Dim_Customer` khác byte vì DuckDB chia row group theo thứ tự luồng về, `Fact_PreviousApplication` lệch tới khoảng 6e-9 vì `SUM` số thực song song cộng theo thứ tự lập lịch. Giờ hai bảng này được ghi trên một luồng (`_copy_query_single_threaded`). `Fact_BureauLoan` đạt sau khi thêm `ORDER BY`. Một lần dựng mất khoảng 52 giây.
+- **Đã nạp SQL Server.** Trước đó Docker không chạy vì tính năng Virtual Machine Platform của Windows chưa bật. Đã bật bằng `dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart` (quyền Administrator), rồi khởi động lại máy. `make mssql-up` dựng SQL Server 2022 trên cổng `MSSQL_PORT`, sau đó `python -m hcr.serving.load_sqlserver` nạp 29 bảng trong khoảng 196 giây.
+  - `Fact_Application` có 307.511 dòng (246.009 train và 61.502 holdout), không dòng nào thiếu `PD_Predicted`.
+  - Có 30 khóa chính và 22 khóa ngoại, cả 22 đều trusted.
+  - Nạp lại lần hai thay toàn bộ bảng mà không lỗi, không để lại bảng `stg_*`.
+  - Cả 16 test trong `tests/gates/test_star_integrity.py` đều đạt, kể cả hai test tích hợp: một test ép lần nạp hỏng giữa chừng và xác nhận bảng đích không đổi, một test kiểm tra khóa. Test ép hỏng giờ tự xóa các bảng `stg_*` rỗng mà nó để lại.
+  - Trong database còn bảng `Dim_Feature` (655 dòng) từ một lần nạp ngày 21/11. Code hiện tại không còn sinh bảng này, và dashboard không dùng nó.
 
 ---
 
