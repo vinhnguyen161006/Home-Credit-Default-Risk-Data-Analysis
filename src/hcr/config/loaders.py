@@ -10,6 +10,7 @@ Each accepts an optional path so a test can load a modified copy of the real fil
 
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 from typing import Final
 
@@ -19,6 +20,8 @@ from hcr.config.models import (
     DataContract,
     FeatureSpec,
     ModelConfig,
+    ScoreBandConfig,
+    ScorecardConfig,
     SilverRules,
 )
 from hcr.config.rules import (
@@ -120,6 +123,7 @@ MODEL_CONFIG_KEYS: Final = (
 
 COST_FRACTION_KEYS: Final = ("profit_margin", "loss_given_default")
 THRESHOLD_GRID_KEYS: Final = ("min", "max", "step")
+EXPECTED_SCORE_BANDS: Final = ("A", "B", "C", "D", "E")
 
 
 def load_data_contract(path: Path | None = None) -> DataContract:
@@ -304,6 +308,59 @@ def load_model_config(path: Path | None = None) -> ModelConfig:
     n_splits = require_int(cross_validation["n_splits"], "cross_validation.n_splits", source)
     validate_split_policy(holdout_fraction, n_splits, source)
     validate_model_rules(data["class_imbalance"], cross_validation, source)
+    calibration = require_section(data, "calibration", ("method", "reliability_bins"), source)
+    scorecard_section = require_section(
+        data,
+        "scorecard",
+        ("anchor_score", "anchor_odds", "points_to_double_odds", "bands"),
+        source,
+    )
+    reliability_bins = require_int(
+        calibration["reliability_bins"], "calibration.reliability_bins", source
+    )
+    if reliability_bins < 2:
+        raise ConfigError(f"{source}: calibration.reliability_bins must be at least 2")
+
+    score_bands: list[ScoreBandConfig] = []
+    for index, value in enumerate(
+        require_list(scorecard_section["bands"], "scorecard.bands", source)
+    ):
+        band = require_mapping(value, f"scorecard.bands[{index}]", source)
+        require_keys(band, ("label", "min_score"), source)
+        raw_min_score = band["min_score"]
+        score_bands.append(
+            ScoreBandConfig(
+                label=require_string(band["label"], f"scorecard.bands[{index}].label", source),
+                min_score=(
+                    None
+                    if raw_min_score is None
+                    else require_int(
+                        raw_min_score,
+                        f"scorecard.bands[{index}].min_score",
+                        source,
+                    )
+                ),
+            )
+        )
+    if tuple(band.label for band in score_bands) != EXPECTED_SCORE_BANDS:
+        raise ConfigError(f"{source}: scorecard bands must be ordered as {EXPECTED_SCORE_BANDS}")
+    if score_bands[-1].min_score is not None:
+        raise ConfigError(f"{source}: the final scorecard band must have no lower bound")
+    configured_lower_bounds: list[int] = []
+    for score_band in score_bands[:-1]:
+        if score_band.min_score is None:
+            raise ConfigError(f"{source}: every scorecard band must have a lower bound")
+        configured_lower_bounds.append(score_band.min_score)
+    if any(left <= right for left, right in pairwise(configured_lower_bounds)):
+        raise ConfigError(f"{source}: scorecard band lower bounds must descend")
+    anchor_odds = require_number(scorecard_section["anchor_odds"], "scorecard.anchor_odds", source)
+    points_to_double_odds = require_int(
+        scorecard_section["points_to_double_odds"],
+        "scorecard.points_to_double_odds",
+        source,
+    )
+    if anchor_odds <= 0 or points_to_double_odds <= 0:
+        raise ConfigError(f"{source}: scorecard odds and points must be greater than zero")
 
     return ModelConfig(
         random_seed=require_int(data[RANDOM_SEED_KEY], RANDOM_SEED_KEY, source),
@@ -313,10 +370,15 @@ def load_model_config(path: Path | None = None) -> ModelConfig:
         ),
         n_splits=n_splits,
         lightgbm_params=strip_annotations(require_mapping(data["lightgbm"], "lightgbm", source)),
-        calibration_method=require_string(
-            require_section(data, "calibration", ("method",), source)["method"],
-            "calibration.method",
-            source,
+        calibration_method=require_string(calibration["method"], "calibration.method", source),
+        reliability_bins=reliability_bins,
+        scorecard=ScorecardConfig(
+            anchor_score=require_int(
+                scorecard_section["anchor_score"], "scorecard.anchor_score", source
+            ),
+            anchor_odds=anchor_odds,
+            points_to_double_odds=points_to_double_odds,
+            bands=tuple(score_bands),
         ),
         acceptance=parse_acceptance(data["acceptance"], source),
         fairness_attributes=require_string_tuple(

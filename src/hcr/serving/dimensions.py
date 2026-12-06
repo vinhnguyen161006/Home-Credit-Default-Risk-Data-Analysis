@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Final
 import duckdb
 import polars as pl
 
+from hcr.config import load_model_config
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
@@ -115,7 +117,7 @@ DIMENSION_SPECS: Final = (
     DimensionSpec("Dim_FamilyStatus", "FamilyKey", "NAME_FAMILY_STATUS", 7),
     DimensionSpec("Dim_AgeBand", "AgeBandKey", "AGE_BAND", 7, AGE_BANDS),
     DimensionSpec("Dim_IncomeBand", "IncomeBandKey", "INCOME_BAND", 6, INCOME_BANDS),
-    DimensionSpec("Dim_RiskBand", "RiskBandKey", "RISK_BAND", 1, ()),
+    DimensionSpec("Dim_RiskBand", "RiskBandKey", "RISK_BAND", 6, ()),
     DimensionSpec("Dim_Gender", "GenderKey", "CODE_GENDER", 3),
     DimensionSpec(
         "Dim_DelinquencyBand", "DelinquencyBandKey", "DELINQUENCY_BAND", 7, DELINQUENCY_BANDS
@@ -312,14 +314,16 @@ def build_application_dimensions(
     """Build and register every serving dimension, returning the row count of each."""
     row_counts: dict[str, int] = {}
     for spec in DIMENSION_SPECS:
+        ordered_values = spec.ordered_values
         if spec.table in FIXED_BAND_TABLES:
-            values = list(spec.ordered_values or ())
+            values = list(ordered_values or ())
         elif spec.table == "Dim_RiskBand":
-            values = []
+            ordered_values = tuple(band.label for band in load_model_config().scorecard.bands)
+            values = list(ordered_values)
         else:
             values = _source_values(connection, spec.value)
         row_counts[spec.table] = _write_dimension(
-            connection, output_dir, spec, values, spec.ordered_values
+            connection, output_dir, spec, values, ordered_values
         )
     row_counts[INCOME_TYPE_TABLE] = _income_type_dimension(connection, output_dir, config)
     row_counts[EXT_SOURCE_TABLE] = _ext_source_band_dimension(connection, output_dir)

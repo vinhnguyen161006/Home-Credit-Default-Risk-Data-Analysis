@@ -109,7 +109,7 @@ def test_mart_preserves_child_only_and_balance_only_keys(tmp_path: Path) -> None
     assert row_counts["Fact_Application"] == 4
     assert row_counts["Fact_BureauLoan"] == 3
     assert row_counts["Fact_PreviousApplication"] == 3
-    assert row_counts["Dim_RiskBand"] == 1
+    assert row_counts["Dim_RiskBand"] == 6
 
     bureau_rows = query_parquet(
         output_dir,

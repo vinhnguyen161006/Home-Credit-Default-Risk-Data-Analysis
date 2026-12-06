@@ -50,6 +50,8 @@ from hcr.config.models import (
     FeatureSpec,
     ModelConfig,
     OutlierFlag,
+    ScoreBandConfig,
+    ScorecardConfig,
     SilverRules,
     TableContract,
 )
@@ -82,6 +84,8 @@ __all__ = [
     "FeatureSpec",
     "ModelConfig",
     "OutlierFlag",
+    "ScoreBandConfig",
+    "ScorecardConfig",
     "SilverRules",
     "TableContract",
     "load_cost_config",

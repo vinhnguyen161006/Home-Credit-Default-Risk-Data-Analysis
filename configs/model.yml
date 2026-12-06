@@ -82,8 +82,8 @@ calibration:
   verify_with: [brier_score, reliability_diagram]
   reliability_bins: 20
   note: >-
-    AUC does not change after calibration because ranking does not change.
-    Using AUC to check calibration is a mistake.
+    Isotonic calibration preserves ranking but may create ties that slightly
+    change empirical AUC. Using AUC to check calibration is a mistake.
 
 scorecard:
   anchor_score: 600

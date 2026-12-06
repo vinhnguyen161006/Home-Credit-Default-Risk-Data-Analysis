@@ -1,5 +1,6 @@
 .DEFAULT_GOAL := help
-.PHONY: help install all ingest contracts silver split features gates train evaluate serve \
+.PHONY: help install all ingest contracts silver split features gates train task10 calibrate \
+        threshold scorecard evaluate serve \
         readme test lint format typecheck check clean mssql-up mssql-down baselines \
         leakage iv gender-proxy dashboard-inputs
 
@@ -17,6 +18,10 @@ help:
 	@echo "gates      step 6  feature quality and leakage gates"
 	@echo "baselines  step 7  mandatory baselines 0-2 on the training split, logged to MLflow"
 	@echo "train      step 7  LightGBM CV, calibration, threshold"
+	@echo "task10     final fit, calibrate, choose threshold and score from saved OOF; no CV rerun"
+	@echo "calibrate  calibrate saved out-of-fold predictions"
+	@echo "threshold  choose the assumed-cost threshold from calibrated OOF predictions"
+	@echo "scorecard  create credit scores and risk bands from calibrated OOF predictions"
 	@echo "evaluate   open the holdout exactly once and write the final report"
 	@echo "leakage    univariate AUC gate on training rows, writes data/quality"
 	@echo "iv         information value per dashboard variable, training rows"
@@ -63,6 +68,17 @@ train: baselines
 	$(PY) -m hcr.modeling.train
 	$(PY) -m hcr.modeling.calibrate
 	$(PY) -m hcr.modeling.threshold
+	$(PY) -m hcr.modeling.scorecard
+
+task10: calibrate threshold scorecard
+
+calibrate:
+	$(PY) -m hcr.modeling.calibrate
+
+threshold:
+	$(PY) -m hcr.modeling.threshold
+
+scorecard:
 	$(PY) -m hcr.modeling.scorecard
 
 evaluate:

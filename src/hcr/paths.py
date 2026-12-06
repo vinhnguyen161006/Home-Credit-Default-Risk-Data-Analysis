@@ -217,6 +217,61 @@ def shap_by_family_path(configuration: str) -> Path:
     return quality_dir() / f"shap_family_{configuration}{PARQUET_SUFFIX}"
 
 
+def calibrated_oof_path(version: str, configuration: str) -> Path:
+    """Return calibrated out-of-fold predictions for one model configuration."""
+    return models_dir() / f"calibrated_oof_{version}_{configuration}{PARQUET_SUFFIX}"
+
+
+def calibration_model_path(version: str, configuration: str) -> Path:
+    """Return the serialized isotonic calibration model for one configuration."""
+    return models_dir() / f"calibrator_{version}_{configuration}.joblib"
+
+
+def calibration_result_path(version: str, configuration: str) -> Path:
+    """Return calibration metrics for one model configuration."""
+    return models_dir() / f"calibration_metrics_{version}_{configuration}.json"
+
+
+def calibrated_model_path(version: str, configuration: str) -> Path:
+    """Return the calibrated estimator and inference feature schema."""
+    return models_dir() / f"calibrated_model_{version}_{configuration}.joblib"
+
+
+def reliability_data_path(version: str, configuration: str) -> Path:
+    """Return reliability-diagram data for one model configuration."""
+    return models_dir() / f"reliability_{version}_{configuration}{PARQUET_SUFFIX}"
+
+
+def reliability_plot_path(version: str, configuration: str) -> Path:
+    """Return the reliability-diagram image for one model configuration."""
+    return figures_dir() / f"reliability_{version}_{configuration}.png"
+
+
+def threshold_curve_path(version: str, configuration: str) -> Path:
+    """Return the cost curve across candidate thresholds."""
+    return models_dir() / f"threshold_curve_{version}_{configuration}{PARQUET_SUFFIX}"
+
+
+def threshold_selection_path(version: str, configuration: str) -> Path:
+    """Return the selected threshold and the assumptions that produced it."""
+    return models_dir() / f"threshold_selection_{version}_{configuration}.json"
+
+
+def threshold_plot_path(version: str, configuration: str) -> Path:
+    """Return the cost-versus-threshold plot for one model configuration."""
+    return figures_dir() / f"threshold_cost_{version}_{configuration}.png"
+
+
+def decile_table_path(version: str, configuration: str) -> Path:
+    """Return the risk-decile summary for one model configuration."""
+    return models_dir() / f"deciles_{version}_{configuration}{PARQUET_SUFFIX}"
+
+
+def scored_oof_path(version: str, configuration: str) -> Path:
+    """Return scored out-of-fold predictions for downstream serving joins."""
+    return models_dir() / f"scored_oof_{version}_{configuration}{PARQUET_SUFFIX}"
+
+
 def mart_dir() -> Path:
     """Return the directory holding compact serving tables for Power BI."""
     return data_dir() / MART_DIR_NAME

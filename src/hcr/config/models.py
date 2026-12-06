@@ -167,6 +167,8 @@ class ModelConfig:
         n_splits: 5.
         lightgbm_params: Hyperparameters passed straight to the estimator.
         calibration_method: "isotonic".
+        reliability_bins: Number of equal-population reliability bins.
+        scorecard: Score transform anchors and ordered risk-band lower bounds.
         acceptance: The AUC bounds, including the 0.85 leakage alarm and the
             0.95 univariate ceiling.
         fairness_attributes: CODE_GENDER and AGE_BAND.
@@ -180,10 +182,30 @@ class ModelConfig:
     n_splits: int
     lightgbm_params: dict[str, Any]
     calibration_method: str
+    reliability_bins: int
+    scorecard: ScorecardConfig
     acceptance: dict[str, float]
     fairness_attributes: tuple[str, ...]
     baselines: BaselineConfig
     mlflow_experiment_name: str
+
+
+@dataclass(frozen=True)
+class ScoreBandConfig:
+    """Configured lower score bound and label for one risk band."""
+
+    label: str
+    min_score: int | None
+
+
+@dataclass(frozen=True)
+class ScorecardConfig:
+    """Parsed score transformation anchors and ordered band definitions."""
+
+    anchor_score: int
+    anchor_odds: float
+    points_to_double_odds: int
+    bands: tuple[ScoreBandConfig, ...]
 
 
 @dataclass(frozen=True)
