@@ -130,13 +130,12 @@ def bootstrap_auc_interval(
     Used where the analytic assumption is doubtful: small fairness subgroups, or a
     comparison of two models on the same rows where the estimates are correlated.
 
+    Positives and negatives are resampled separately, so every resample preserves the
+    class balance. An unstratified bootstrap at 8 percent positives occasionally draws
+    a sample with too few positives and widens the interval for the wrong reason. The
+    percentile interval uses the project seed, so the published bounds are reproducible.
+
     TODO:
-        - Resample positives and negatives separately, so every resample preserves
-          the class balance. An unstratified bootstrap at 8 percent positives
-          occasionally draws a sample with too few positives and widens the interval
-          for the wrong reason.
-        - Take the percentile interval, and pass the project seed so the published
-          bounds are reproducible.
         - For comparing two models, bootstrap the paired difference rather than each
           AUC separately. Two overlapping intervals do not establish that two models
           are indistinguishable when the estimates are correlated, and the paired
