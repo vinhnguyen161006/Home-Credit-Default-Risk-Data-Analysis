@@ -22,9 +22,11 @@ venv/
 
 reports/figures/*.png
 reports/figures/*.svg
+!reports/figures/holdout_reliability_v1_full.png
 
 *.pbix
 !powerbi/HomeCredit.pbix
+powerbi/backup/
 
 .DS_Store
 Thumbs.db
@@ -45,3 +47,4 @@ build/
 
 !tests/fixtures/**/*.csv
 !tests/fixtures/**/*.parquet
+CLAUDE.md

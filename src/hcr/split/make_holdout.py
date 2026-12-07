@@ -32,6 +32,7 @@ from sklearn.model_selection import train_test_split
 from hcr.config import (
     APPLICATION_TABLE,
     EXPECTED_APPLICATION_ROWS,
+    EXPECTED_HOLDOUT_ROWS,
     ID_COLUMN,
     LABEL_COLUMN,
     load_model_config,
@@ -44,7 +45,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 VALID_LABELS: Final = (0, 1)
-EXPECTED_HOLDOUT_ROWS: Final = 61502
 PERCENT: Final = 100
 PREVIEW_COUNT: Final = 5
 

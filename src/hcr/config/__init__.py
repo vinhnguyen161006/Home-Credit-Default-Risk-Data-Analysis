@@ -9,7 +9,6 @@ from hcr.config and never from a submodule, so the split stays an internal detai
 
 from hcr.config.constants import (
     APPLICATION_TABLE,
-    EXPECTED_APPLICATION_ROWS,
     FEATURE_CONFIGURATION,
     FEATURE_VERSION,
     FIRST_STAGE,
@@ -31,6 +30,7 @@ from hcr.config.environment import (
     mssql_connection_string,
     mssql_database_name,
 )
+from hcr.config.expected import EXPECTED_APPLICATION_ROWS, EXPECTED_HOLDOUT_ROWS
 from hcr.config.loaders import (
     EXPECTED_TABLES,
     RANDOM_SEED_KEY,
@@ -68,6 +68,7 @@ __all__ = [
     "ENV_MSSQL_PORT",
     "ENV_MSSQL_TRUSTED_CONNECTION",
     "EXPECTED_APPLICATION_ROWS",
+    "EXPECTED_HOLDOUT_ROWS",
     "EXPECTED_TABLES",
     "FEATURE_CONFIGURATION",
     "FEATURE_VERSION",

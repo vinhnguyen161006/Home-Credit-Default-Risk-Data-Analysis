@@ -30,13 +30,15 @@ from hcr.config import (
 from hcr.modeling.calibrated_artifact import CalibratedModelArtifact
 from hcr.modeling.train import (
     OOF_PROBABILITY_COLUMN,
-    PARAM_FEATURE_VERSION,
-    TAG_CONFIGURATION,
-    TAG_TRAINING_VERDICT,
     fit_final_estimator,
     load_training_split,
     prepare_lightgbm_frame,
     stratified_folds,
+)
+from hcr.modeling.training_log import (
+    PARAM_FEATURE_VERSION,
+    TAG_CONFIGURATION,
+    TAG_TRAINING_VERDICT,
 )
 from hcr.paths import (
     calibrated_model_path,

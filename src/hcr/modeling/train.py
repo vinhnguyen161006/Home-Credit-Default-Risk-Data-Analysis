@@ -7,13 +7,11 @@ that fold's validation rows.
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import lightgbm as lgb
-import mlflow
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
@@ -22,13 +20,12 @@ from sklearn.model_selection import StratifiedKFold
 
 from hcr.config import (
     EXPECTED_APPLICATION_ROWS,
+    EXPECTED_HOLDOUT_ROWS,
     FEATURE_VERSION,
     ID_COLUMN,
     LABEL_COLUMN,
     load_feature_spec,
     load_model_config,
-    mlflow_experiment_name,
-    mlflow_tracking_uri,
 )
 from hcr.evaluation.metrics import MetricSet, compute_metrics
 from hcr.features.build import CONFIGURATIONS
@@ -39,6 +36,13 @@ from hcr.modeling.pipeline import (
     categorical_columns,
     scale_pos_weight_from_labels,
 )
+from hcr.modeling.training_log import (
+    EARLY_STOPPING_PARAMETER,
+    LeakageAlarmError,
+    log_ablation_run,
+    log_configuration_comparison,
+    log_training_run,
+)
 from hcr.paths import (
     ablation_results_path,
     ensure_parent,
@@ -48,7 +52,7 @@ from hcr.paths import (
     oof_predictions_path,
     silver_path,
 )
-from hcr.split.make_holdout import EXPECTED_HOLDOUT_ROWS, load_holdout_ids
+from hcr.split.make_holdout import load_holdout_ids
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -62,38 +66,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 FOLD_AUC_SPREAD_WARNING: Final = 0.02
-EARLY_STOPPING_PARAMETER: Final = "early_stopping_rounds"
 OOF_PROBABILITY_COLUMN: Final = "oof_probability"
-FEATURE_SELECTION_ARTIFACT: Final = "fold_feature_selection.json"
-FOLD_METRICS_ARTIFACT: Final = "fold_metrics.json"
-FEATURE_IMPORTANCE_ARTIFACT: Final = "feature_importance.json"
-TAG_CONFIGURATION: Final = "model_configuration"
-TAG_TRAINING_VERDICT: Final = "training_verdict"
-PARAM_FEATURE_VERSION: Final = "feature_version"
-PARAM_FOLD_COUNT: Final = "n_splits"
-PARAM_RANDOM_SEED: Final = "random_seed"
-METRIC_AUC_MEAN: Final = "auc_mean"
-METRIC_AUC_STD: Final = "auc_std"
-METRIC_AUC_SPREAD: Final = "auc_spread"
-METRIC_OOF_AUC: Final = "oof_auc"
-METRIC_OOF_AUC_CI_LOWER: Final = "oof_auc_ci_lower"
-METRIC_OOF_AUC_CI_UPPER: Final = "oof_auc_ci_upper"
-METRIC_OOF_PR_AUC: Final = "oof_pr_auc"
-METRIC_OOF_BRIER: Final = "oof_brier"
-METRIC_OOF_LOG_LOSS: Final = "oof_log_loss"
-METRIC_CONFIGURATION_AUC_DELTA: Final = "full_minus_no_ext_source_auc"
-TRAINING_RUN_PREFIX: Final = "lightgbm"
-COMPARISON_RUN_NAME: Final = "lightgbm_configuration_comparison"
-ABLATION_RUN_NAME: Final = "lightgbm_feature_ablation"
-TRAINING_FEATURE_MANIFEST: Final = "training_feature_manifest.json"
-TRAINING_ABLATION_ARTIFACT: Final = "ablation_results.json"
 EXPECTED_TRAINING_ROWS: Final = EXPECTED_APPLICATION_ROWS - EXPECTED_HOLDOUT_ROWS
 
 Folds = tuple[tuple[npt.NDArray[np.intp], npt.NDArray[np.intp]], ...]
-
-
-class LeakageAlarmError(Exception):
-    """Raised when cross-validated AUC exceeds the configured leakage alarm."""
 
 
 @dataclass(frozen=True)
@@ -441,26 +417,11 @@ def cross_validate(configuration: str) -> TrainingResult:
             f"{result.oof_auc:.4f}; at least one exceeds leakage alarm "
             f"{leakage_alarm_auc:.4f}"
         )
-        _log_training_run(
-            result,
-            outcome.fold_selection,
-            source_manifest_path=manifest_path(FEATURE_VERSION, configuration),
-            model_config=model_config,
-            oof_path=None,
-            failed=True,
-            failure_message=failure_message,
-        )
+        _record_training_run(result, outcome, model_config, None, failure_message)
         raise LeakageAlarmError(failure_message)
 
     predictions_path = _write_oof_predictions(split, result.oof_predictions, configuration)
-    run_id = _log_training_run(
-        result,
-        outcome.fold_selection,
-        source_manifest_path=manifest_path(FEATURE_VERSION, configuration),
-        model_config=model_config,
-        oof_path=predictions_path,
-        failed=False,
-    )
+    run_id = _record_training_run(result, outcome, model_config, predictions_path, None)
     result = replace(result, mlflow_run_id=run_id)
     logger.info(
         "%s CV AUC %.4f (OOF %.4f, 95%% CI %.4f-%.4f)",
@@ -473,12 +434,31 @@ def cross_validate(configuration: str) -> TrainingResult:
     return result
 
 
+def _record_training_run(
+    result: TrainingResult,
+    outcome: CrossValidationOutcome,
+    model_config: ModelConfig,
+    oof_path: Path | None,
+    failure_message: str | None,
+) -> str:
+    return log_training_run(
+        result,
+        outcome.fold_selection,
+        source_manifest_path=manifest_path(FEATURE_VERSION, result.configuration),
+        model_config=model_config,
+        lightgbm_parameters=_lightgbm_parameters(model_config),
+        early_stopping_rounds=_early_stopping_rounds(model_config),
+        oof_path=oof_path,
+        failure_message=failure_message,
+    )
+
+
 def run() -> tuple[TrainingResult, TrainingResult]:
     """Train both configurations, compare them and run full-model ablation."""
     full_result = cross_validate("full")
     no_ext_result = cross_validate("no_ext_source")
     auc_delta = full_result.auc_mean - no_ext_result.auc_mean
-    _log_configuration_comparison(full_result, no_ext_result, auc_delta)
+    log_configuration_comparison(full_result, no_ext_result, auc_delta)
 
     model_config = load_model_config()
     feature_spec = load_feature_spec()
@@ -511,7 +491,7 @@ def run() -> tuple[TrainingResult, TrainingResult]:
         top_n=ABLATION_TOP_FEATURES,
     )
     ablation_path = _write_ablation_results(ablation_results, "full")
-    _log_ablation_run(ablation_results, ablation_path, full_result, model_config)
+    log_ablation_run(ablation_results, ablation_path, full_result, model_config)
     return full_result, no_ext_result
 
 
@@ -667,125 +647,6 @@ def _write_oof_predictions(
     return destination
 
 
-def _training_metrics(result: TrainingResult) -> dict[str, float]:
-    """Return the scalar metrics recorded for one training run."""
-    metrics = {
-        METRIC_AUC_MEAN: result.auc_mean,
-        METRIC_AUC_STD: result.auc_std,
-        METRIC_AUC_SPREAD: result.auc_spread,
-        METRIC_OOF_AUC: result.oof_auc,
-        METRIC_OOF_AUC_CI_LOWER: result.oof_auc_ci_lower,
-        METRIC_OOF_AUC_CI_UPPER: result.oof_auc_ci_upper,
-        METRIC_OOF_PR_AUC: result.oof_pr_auc,
-        METRIC_OOF_BRIER: result.oof_brier,
-        METRIC_OOF_LOG_LOSS: result.oof_log_loss,
-    }
-    for fold in result.folds:
-        metrics[f"auc_fold_{fold.fold_index}"] = fold.auc
-        metrics[f"pr_auc_fold_{fold.fold_index}"] = fold.pr_auc
-        metrics[f"brier_fold_{fold.fold_index}"] = fold.brier
-        metrics[f"best_iteration_fold_{fold.fold_index}"] = float(fold.best_iteration)
-    return metrics
-
-
-def _log_training_run(
-    result: TrainingResult,
-    fold_selection: tuple[dict[str, object], ...],
-    *,
-    source_manifest_path: Path,
-    model_config: ModelConfig,
-    oof_path: Path | None,
-    failed: bool,
-    failure_message: str | None = None,
-) -> str:
-    """Record the model, fold details and manifests in MLflow."""
-    if not source_manifest_path.is_file():
-        raise FileNotFoundError(f"Feature manifest is missing: {source_manifest_path}")
-
-    mlflow.set_tracking_uri(mlflow_tracking_uri())
-    mlflow.set_experiment(mlflow_experiment_name())
-    run_name = f"{TRAINING_RUN_PREFIX}_{result.configuration}"
-    with mlflow.start_run(run_name=run_name) as active_run:
-        mlflow.set_tags(
-            {
-                TAG_CONFIGURATION: result.configuration,
-                TAG_TRAINING_VERDICT: "leakage_alarm" if failed else "passed",
-                "sequence_step": "3",
-                "validation_strategy": "stratified_kfold",
-            }
-        )
-        parameters: dict[str, str | int | float | bool] = {
-            PARAM_FEATURE_VERSION: FEATURE_VERSION,
-            PARAM_FOLD_COUNT: model_config.n_splits,
-            PARAM_RANDOM_SEED: model_config.random_seed,
-            "feature_selection_scope": "training_fold_only",
-        }
-        parameters.update(
-            {
-                f"lightgbm.{name}": value
-                for name, value in _lightgbm_parameters(model_config).items()
-                if isinstance(value, str | int | float | bool)
-            }
-        )
-        parameters[EARLY_STOPPING_PARAMETER] = _early_stopping_rounds(model_config)
-        mlflow.log_params(parameters)
-        mlflow.log_metrics(_training_metrics(result))
-        mlflow.log_dict(
-            {"folds": [asdict(fold) for fold in result.folds]},
-            FOLD_METRICS_ARTIFACT,
-        )
-        mlflow.log_dict({"folds": list(fold_selection)}, FEATURE_SELECTION_ARTIFACT)
-        mlflow.log_dict(result.feature_importance, FEATURE_IMPORTANCE_ARTIFACT)
-        source_manifest = json.loads(source_manifest_path.read_text(encoding="utf-8"))
-        mlflow.log_dict(
-            {
-                "source_manifest": source_manifest,
-                "excluded_metadata_columns": [LABEL_COLUMN],
-                "selection_scope": "training_fold_only",
-                "fold_selection": list(fold_selection),
-            },
-            TRAINING_FEATURE_MANIFEST,
-        )
-        if oof_path is not None:
-            mlflow.log_artifact(str(oof_path), artifact_path="predictions")
-        if failed:
-            reason = failure_message or f"{result.configuration} exceeded the leakage alarm"
-            raise LeakageAlarmError(
-                f"{reason}; MLflow run {active_run.info.run_id} is marked failed"
-            )
-        run_id = active_run.info.run_id
-    return str(run_id)
-
-
-def _log_configuration_comparison(
-    full_result: TrainingResult,
-    no_ext_result: TrainingResult,
-    auc_delta: float,
-) -> None:
-    """Log the paired AUC difference as a separate MLflow comparison run."""
-    mlflow.set_tracking_uri(mlflow_tracking_uri())
-    mlflow.set_experiment(mlflow_experiment_name())
-    with mlflow.start_run(run_name=COMPARISON_RUN_NAME):
-        mlflow.set_tags(
-            {
-                "comparison": "full_vs_no_ext_source",
-                "full_run_id": full_result.mlflow_run_id,
-                "no_ext_source_run_id": no_ext_result.mlflow_run_id,
-            }
-        )
-        mlflow.log_metrics(
-            {
-                METRIC_CONFIGURATION_AUC_DELTA: auc_delta,
-                "full_auc_mean": full_result.auc_mean,
-                "no_ext_source_auc_mean": no_ext_result.auc_mean,
-            }
-        )
-        logger.info(
-            "Full feature configuration adds %.4f AUC over no_ext_source",
-            auc_delta,
-        )
-
-
 def _write_ablation_results(
     results: tuple[AblationResult, ...],
     configuration: str,
@@ -796,43 +657,6 @@ def _write_ablation_results(
     pl.DataFrame(rows).write_parquet(destination, compression="zstd")
     logger.info("Wrote %s ablation results to %s", len(rows), destination)
     return destination
-
-
-def _log_ablation_run(
-    results: tuple[AblationResult, ...],
-    results_path: Path,
-    full_result: TrainingResult,
-    model_config: ModelConfig,
-) -> None:
-    """Record ablation metrics and the result table in a dedicated MLflow run."""
-    mlflow.set_tracking_uri(mlflow_tracking_uri())
-    mlflow.set_experiment(mlflow_experiment_name())
-    rows = [asdict(result) for result in results]
-    with mlflow.start_run(run_name=ABLATION_RUN_NAME) as active_run:
-        mlflow.set_tags(
-            {
-                TAG_CONFIGURATION: "full",
-                "parent_training_run_id": full_result.mlflow_run_id,
-                "validation_strategy": "same_stratified_folds",
-            }
-        )
-        mlflow.log_params(
-            {
-                PARAM_FEATURE_VERSION: FEATURE_VERSION,
-                PARAM_FOLD_COUNT: model_config.n_splits,
-                PARAM_RANDOM_SEED: model_config.random_seed,
-                "ablated_feature_count": len(rows),
-            }
-        )
-        mlflow.log_metrics(
-            {f"auc_without_{row['removed_feature']}": float(row["auc_without"]) for row in rows}
-        )
-        mlflow.log_metrics(
-            {f"auc_delta_{row['removed_feature']}": float(row["auc_delta"]) for row in rows}
-        )
-        mlflow.log_dict({"results": rows}, TRAINING_ABLATION_ARTIFACT)
-        mlflow.log_artifact(str(results_path), artifact_path="ablation")
-        logger.info("Logged feature ablation run %s", active_run.info.run_id)
 
 
 if __name__ == "__main__":

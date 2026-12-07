@@ -12,6 +12,7 @@ from hcr.config import ID_COLUMN
 from hcr.serving.model_results import (
     build_shap_global,
     dashboard_thresholds,
+    format_feature_value,
     ks_statistic,
     local_reasons,
     protected_feature_columns,
@@ -105,6 +106,22 @@ def test_shap_global_ranks_by_mean_absolute_value() -> None:
         ("BURO_DAYS_CREDIT_MEAN", "BURO", 1),
         ("AMT_ANNUITY", "APP", 2),
     ]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0.24152631578947367, "0.2415"),
+        (41301.0, "41,301"),
+        (-679.0, "-679"),
+        (3, "3"),
+        ("Business Entity Type 3", "Business Entity Type 3"),
+        (float("nan"), None),
+        (None, None),
+    ],
+)
+def test_feature_values_are_shortened_for_display(value: object, expected: str | None) -> None:
+    assert format_feature_value(value) == expected
 
 
 def test_local_reasons_return_top_n_in_descending_order(frozen_case: FrozenCase) -> None:

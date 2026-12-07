@@ -15,10 +15,9 @@ import numpy as np
 import polars as pl
 import pytest
 
-from hcr.config import EXPECTED_APPLICATION_ROWS, load_model_config
+from hcr.config import EXPECTED_APPLICATION_ROWS, EXPECTED_HOLDOUT_ROWS, load_model_config
 from hcr.features import build as feature_build
 from hcr.split.make_holdout import (
-    EXPECTED_HOLDOUT_ROWS,
     HoldoutReadError,
     SplitViolationError,
     assert_covers_all,

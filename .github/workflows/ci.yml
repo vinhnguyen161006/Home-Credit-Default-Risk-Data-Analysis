@@ -29,7 +29,7 @@ jobs:
         run: uv run ruff check --output-format=github .
 
       - name: Typecheck
-        run: uv run mypy src/hcr
+        run: uv run mypy src/hcr reports
 
   source-rules:
     runs-on: ubuntu-latest
@@ -63,27 +63,3 @@ jobs:
       - name: Run unit and gate tests
         run: uv run pytest -m "not integration and not slow" --cov=src/hcr --cov-report=term-missing
 
-  pipeline-smoke:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --locked
-
-      - name: Run the pipeline on fixture data
-        run: |
-          echo "TODO Run steps 1 through 7 against tests/fixtures rather than the real CSV."
-          echo "TODO The 2.5 GB dataset is not available in CI, and a pipeline only ever"
-          echo "TODO exercised on the full data breaks silently between manual runs."
-          echo "TODO Override the data contract row counts with fixture-sized expectations,"
-          echo "TODO through a config override rather than by relaxing the gate itself."
-          echo "TODO Assert the run is reproducible: execute twice and compare the feature"
-          echo "TODO manifest byte for byte."
-          echo "TODO Skip step 8, which needs SQL Server; its gates run as integration tests."
-          exit 0

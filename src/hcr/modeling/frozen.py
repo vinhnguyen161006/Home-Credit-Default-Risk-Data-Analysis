@@ -20,12 +20,12 @@ from mlflow.tracking import MlflowClient
 from hcr.config import FEATURE_VERSION, mlflow_experiment_name, mlflow_tracking_uri
 from hcr.modeling.calibrated_artifact import CalibratedModelArtifact
 from hcr.modeling.pipeline import ESTIMATOR_STEP
-from hcr.modeling.train import (
+from hcr.modeling.train import prepare_lightgbm_frame
+from hcr.modeling.training_log import (
     METRIC_AUC_MEAN,
     PARAM_FEATURE_VERSION,
     TAG_CONFIGURATION,
     TAG_TRAINING_VERDICT,
-    prepare_lightgbm_frame,
 )
 from hcr.paths import calibrated_model_path, threshold_selection_path
 
