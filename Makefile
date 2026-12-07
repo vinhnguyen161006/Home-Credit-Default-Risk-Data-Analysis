@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help install all ingest contracts silver split features gates train task10 calibrate \
+.PHONY: help install all ingest contracts silver split features gates train calibrate \
         threshold scorecard evaluate serve \
         readme test lint format typecheck check clean mssql-up mssql-down baselines \
-        leakage iv gender-proxy dashboard-inputs
+        leakage iv gender-proxy
 
 PY := uv run
 SRC := src/hcr
@@ -18,7 +18,6 @@ help:
 	@echo "gates      step 6  feature quality and leakage gates"
 	@echo "baselines  step 7  mandatory baselines 0-2 on the training split, logged to MLflow"
 	@echo "train      step 7  LightGBM CV, calibration, threshold"
-	@echo "task10     final fit, calibrate, choose threshold and score from saved OOF; no CV rerun"
 	@echo "calibrate  calibrate saved out-of-fold predictions"
 	@echo "threshold  choose the assumed-cost threshold from calibrated OOF predictions"
 	@echo "scorecard  create credit scores and risk bands from calibrated OOF predictions"
@@ -26,8 +25,7 @@ help:
 	@echo "leakage    univariate AUC gate on training rows, writes data/quality"
 	@echo "iv         information value per dashboard variable, training rows"
 	@echo "gender-proxy  AUC of features predicting gender, training rows"
-	@echo "dashboard-inputs  leakage, iv and gender-proxy in one command"
-	@echo "serve      step 8  build star schema and load SQL Server"
+	@echo "serve      step 8  dashboard inputs, result tables, star schema, SQL Server"
 	@echo "readme     fill README metrics from MLflow"
 	@echo "test       run the test suite"
 	@echo "check      lint, typecheck and test"
@@ -70,8 +68,6 @@ train: baselines
 	$(PY) -m hcr.modeling.threshold
 	$(PY) -m hcr.modeling.scorecard
 
-task10: calibrate threshold scorecard
-
 calibrate:
 	$(PY) -m hcr.modeling.calibrate
 
@@ -94,9 +90,9 @@ iv:
 gender-proxy:
 	$(PY) -m hcr.evaluation.gender_proxy
 
-dashboard-inputs: leakage iv gender-proxy
-
 serve:
+	$(PY) -m hcr.quality.information_value
+	$(PY) -m hcr.evaluation.gender_proxy
 	$(PY) -m hcr.modeling.score_applications
 	$(PY) -m hcr.serving.model_results
 	$(PY) -m hcr.serving.build_star
@@ -117,7 +113,7 @@ format:
 	$(PY) ruff check --fix .
 
 typecheck:
-	$(PY) mypy $(SRC)
+	$(PY) mypy $(SRC) reports
 
 check: lint typecheck test
 

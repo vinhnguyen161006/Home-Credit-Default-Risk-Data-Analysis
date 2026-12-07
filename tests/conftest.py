@@ -12,7 +12,7 @@ the module constants below, so a test can assert against exactly those rows.
 
 from __future__ import annotations
 
-from collections.abc import Generator, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Final, NamedTuple
 
@@ -30,38 +30,6 @@ from hcr.modeling.calibrated_artifact import CalibratedModelArtifact
 from hcr.modeling.frozen import FrozenModel
 from hcr.modeling.pipeline import ESTIMATOR_STEP
 from hcr.modeling.train import prepare_lightgbm_frame
-
-SKELETON_SKIP_REASON: Final = "skeleton: not implemented yet"
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_setup(item: pytest.Item) -> Generator[None, None, None]:
-    """Report a fixture that is still a skeleton as skipped rather than failed.
-
-    A skeleton test names a behaviour that must be verified but has no body yet.
-    Failing the suite on every one of them makes CI permanently red and hides a
-    real regression among a hundred expected failures. Skipping keeps the suite
-    green while `-ra` still lists each skipped test, so unfinished work stays
-    visible instead of being silently absent.
-    """
-    try:
-        return (yield)
-    except NotImplementedError:
-        pytest.skip(SKELETON_SKIP_REASON)
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_call(item: pytest.Item) -> Generator[None, None, None]:
-    """Report a test whose body is still a skeleton as skipped rather than failed.
-
-    Becomes a no-op for a test as soon as it is implemented: a test that runs to
-    completion or fails an assertion is reported exactly as normal.
-    """
-    try:
-        return (yield)
-    except NotImplementedError:
-        pytest.skip(SKELETON_SKIP_REASON)
-
 
 FIXTURE_APPLICATION_ROWS: Final = 50
 FIXTURE_SEED: Final = 42
