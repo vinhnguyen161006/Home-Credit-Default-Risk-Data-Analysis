@@ -20,13 +20,19 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-from hcr.config import FEATURE_CONFIGURATION, FEATURE_VERSION, ID_COLUMN, LABEL_COLUMN
+from hcr.config import (
+    EXPECTED_HOLDOUT_ROWS,
+    FEATURE_CONFIGURATION,
+    FEATURE_VERSION,
+    ID_COLUMN,
+    LABEL_COLUMN,
+)
 from hcr.config.rules import FEATURE_PREFIXES
 from hcr.evaluation.holdout_report import select_holdout_rows
 from hcr.features.build import CONFIGURATIONS
 from hcr.modeling.calibrate import CALIBRATED_PROBABILITY_COLUMN
 from hcr.modeling.frozen import FrozenModel, latest_training_run, load_frozen_model
-from hcr.modeling.train import (
+from hcr.modeling.training_log import (
     METRIC_OOF_AUC,
     METRIC_OOF_AUC_CI_LOWER,
     METRIC_OOF_AUC_CI_UPPER,
@@ -49,7 +55,7 @@ from hcr.paths import (
     threshold_report_path,
 )
 from hcr.serving.dimensions import THRESHOLD_PERCENT_MAX, THRESHOLD_PERCENT_MIN, THRESHOLD_SCALE
-from hcr.split.make_holdout import EXPECTED_HOLDOUT_ROWS, load_holdout_ids
+from hcr.split.make_holdout import load_holdout_ids
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -63,6 +69,7 @@ OOF_DATASET: Final = "OOF"
 HOLDOUT_DATASET: Final = "Holdout"
 CREDIT_COLUMN: Final = "AMT_CREDIT"
 TOP_REASONS: Final = 3
+FEATURE_VALUE_DECIMALS: Final = 4
 EXPLAINED_CONFIGURATION: Final = "no_ext_source"
 APPLICATION_PREFIX: Final = "APP"
 PROTECTED_SOURCE_COLUMNS: Final = ("CODE_GENDER", "DAYS_BIRTH", "AGE_YEARS")
@@ -157,6 +164,22 @@ def protected_feature_columns(manifest_columns: list[dict[str, str]]) -> frozens
     )
 
 
+def format_feature_value(value: object) -> str | None:
+    """Return a feature value as short display text, or None when it is missing.
+
+    Numbers keep at most FEATURE_VALUE_DECIMALS decimals and a thousands separator,
+    so a ratio reads 0.2415 rather than 0.24152631578947367. A missing value stays
+    None, because the absence itself is the reason the dashboard shows.
+    """
+    if value is None or value is pd.NA:
+        return None
+    if isinstance(value, float | np.floating):
+        if np.isnan(value):
+            return None
+        return f"{value:,.{FEATURE_VALUE_DECIMALS}f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
 def local_reasons(
     model: FrozenModel, features: pl.DataFrame, excluded: frozenset[str], top_n: int
 ) -> pl.DataFrame:
@@ -185,7 +208,7 @@ def local_reasons(
                     ID_COLUMN: int(identifiers[row_index]),
                     "Rank": rank,
                     "Feature": column,
-                    "FeatureValue": None if pd.isna(value) else str(value),
+                    "FeatureValue": format_feature_value(value),
                     "SHAP": float(contributions[row_index, feature_index]),
                 }
             )
