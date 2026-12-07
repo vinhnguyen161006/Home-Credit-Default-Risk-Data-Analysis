@@ -2,13 +2,13 @@
 
 Danh sách các task cần làm để hoàn thành dự án.
 
-Tài liệu liên quan: [CLAUDE.md](CLAUDE.md) (luật viết code) · [docs/](docs/) (đặc tả nghiệp vụ) · [README.md](README.md)
+Tài liệu liên quan: [docs/](docs/) (đặc tả nghiệp vụ) · [powerbi/README.md](powerbi/README.md) · [README.md](README.md)
 
 ## 0. Hiện trạng
 
-Task 1–12 đã xong (07/12/2026): pipeline chạy từ CSV đến mart, mô hình đã đóng băng, holdout đã mở đúng một lần, và mart đã nạp vào SQL Server.
+Task 1–13 đã xong (07/12/2026): `make all` chạy từ CSV thô đến SQL Server, mô hình đã đóng băng, holdout đã mở đúng một lần, README có số liệu sinh tự động, dashboard Power BI có đủ phần giai đoạn B.
 
-Chỉ còn ba module khung, thuộc Task 13: `src/hcr/pipeline/run_all.py`, `src/hcr/pipeline/flow.py` và `reports/readme_fill.py`. Thân hàm của chúng vẫn chỉ `raise NotImplementedError`, và test tương ứng bị skip tự động (xem `tests/conftest.py`).
+Còn mở: job CI `pipeline-smoke` chưa làm (xem Task 13, mục Chưa làm).
 
 ## 1. Nguyên tắc
 
@@ -50,7 +50,7 @@ Chỉ còn ba module khung, thuộc Task 13: `src/hcr/pipeline/run_all.py`, `src
 | 10 | Hiệu chỉnh, chọn ngưỡng, quy điểm | 9 | `make train` | xong |
 | 11 | Đánh giá cuối trên holdout | **10 (đã đóng băng)** | `make evaluate` | xong (holdout đã mở 07/12/2026) |
 | 12 | Kho dữ liệu cho báo cáo | 10, 11 | `make mssql-up`, `make serve` | xong (đã nạp SQL Server 07/12/2026) |
-| 13 | Dashboard, tài liệu, nối pipeline | 11, 12 | `make readme`, `make all` | chưa |
+| 13 | Dashboard, tài liệu, nối pipeline | 11, 12 | `make readme`, `make all` | xong (07/12/2026), trừ CI `pipeline-smoke` |
 
 Hai cặp task làm song song được: Task 8 song song với Task 6–7, và Task 12 song song với Task 9–10.
 
@@ -651,3 +651,21 @@ Nếu Task 10 chưa xong, dùng tạm dự đoán OOF của Task 9 và thay khi 
 - Power BI mở được đủ 4 trang.
 - README có số liệu sinh tự động.
 - Đạt đủ 14 tiêu chí nghiệm thu ở §12 của CLAUDE.md.
+
+**Kết quả (07/12/2026)**
+
+- **Nối pipeline.** `src/hcr/pipeline/flow.py` khai báo 8 bước, mỗi bước gọi `main()` của đúng các module mà target `make` tương ứng gọi; gate báo fail bằng exit code khác 0 và pipeline dừng ngay (`PipelineHaltedError`). `assert_ordering` từ chối mọi thứ tự đặt bước 5 trước bước 4. `make all` = `python -m hcr.pipeline.run_all` (`--from`, `--to` để chạy một đoạn). Bước 7 tự bỏ qua khi holdout đã đọc (mô hình đóng băng); bước 8 chỉ chạy đánh giá holdout khi chưa có lần đọc nào, còn lại dùng lại kết quả và dừng nếu kết quả đó bị mất. Không dùng Prefect: một lệnh là đủ cho pipeline một người. 16 test ở `tests/unit/test_pipeline_flow.py`.
+- **README tự động.** `make readme` (`reports/readme_fill.py`) đọc run mới nhất của 11 tên run trong MLflow và hai file Parquet (decile, công bằng), ghi giữa hai dòng `<!-- BEGIN/END GENERATED METRICS -->`: trình tự 5 mô hình kèm CI, holdout, hiệu chỉnh, ngưỡng và giả định chi phí, decile, công bằng, ablation, ba giới hạn dữ liệu (gồm lý do không chia theo thời gian), run id. Thiếu metric thì báo lỗi nêu tên run và metric. 12 test ở `tests/unit/test_readme_fill.py`.
+- **Power BI.** Bản trước khi sửa lưu ở `powerbi/backup/` (gitignored). Thêm 4 bảng (`Fact_ModelMetrics`, `Fact_ThresholdCurve`, `Fact_ShapGlobal`, `Fact_ShapLocal`), 2 quan hệ một chiều, bảng tính `Fairness Group`, 54 measure. Thay 10 ô giữ chỗ bằng visual thật ở Model Quality, Threshold, Fairness; thêm trang Applicant Detail. Sửa 5 measure AUC đơn biến bị dòng ablation làm sai. Đã refresh và đối chiếu: AUC holdout 0,794 (0,787–0,802), decile giảm đơn điệu, ngưỡng chi phí thấp nhất 0,18, hồ sơ 100009 dải B.
+- `Fact_ShapLocal.FeatureValue` rút gọn còn 4 chữ số thập phân để đọc được trên dashboard (`format_feature_value`).
+- Dọn: bỏ target `task10` và `dashboard-inputs` (trùng), `make serve` chạy thêm IV và proxy giới tính giống bước 8; mypy kiểm cả `reports/`; bỏ hook skip `NotImplementedError` trong `tests/conftest.py` vì không còn hàm khung; xóa `docs/CODEBASE_MAP.md`, `docs/PROJECT_STRUCTURE.md`, `docs/plans/`; viết lại README, CLAUDE.md, `powerbi/README.md`.
+- `make all` chạy trọn trên dữ liệu thật (07/12/2026): exit 0 sau 2.793 giây (bước 5 mất 889 giây, bước 8 mất 1.104 giây), mọi gate đạt, bước 7 tự bỏ qua. So với trước khi chạy: bronze, silver, holdout giống từng byte; ma trận đặc trưng và mọi thứ sau nó khác ở bit cuối của cột tổng hợp số thực (đã ghi trong docstring `features/build.py`). AUC holdout tính lại từ điểm mới 0,794326 so với 0,794324 lúc đánh giá.
+- Tách `modeling/train.py` (839 dòng) thành `train.py` (662) và `training_log.py` (MLflow: tên run, tag, metric, `LeakageAlarmError`); mô hình đóng băng vẫn nạp đúng run `28d7c44a`, `e02b7561`.
+- Kiểm: ruff, mypy `src reports` sạch; pytest 486 passed, 0 skipped.
+
+**Chưa làm**
+
+- Job CI `pipeline-smoke`. Job cũ chỉ in TODO rồi `exit 0`, nên đã xóa thay vì giữ một dấu xanh giả. Làm thật cần: thư mục dữ liệu đổi được qua biến môi trường, bộ CSV mẫu đủ cột cho cả 8 hợp đồng, và số dòng kỳ vọng đọc từ cấu hình thay vì hằng (`EXPECTED_APPLICATION_ROWS`, `EXPECTED_HOLDOUT_ROWS` ở 4 module).
+- Chạy lại byte-identical cho ma trận đặc trưng: cần DuckDB một luồng (chậm hơn nhiều) hoặc làm tròn cột tổng hợp; chưa làm.
+- Chạy riêng `run_all --from 5 --to 5` hai lần bị DuckDB `Out of Memory Error: Allocation failure` (giới hạn 10GB, máy còn ~11GB trống); trong `make all` bước 5 chạy được. Chưa điều tra.
+- Trang Portfolio chưa có thẻ AUC và biểu đồ dải rủi ro (hết chỗ); cả hai có ở Model Quality.
