@@ -12,7 +12,6 @@ APPLICATION_TABLE: Final = "application_train"
 FLAGS_TABLE: Final = "history_presence_flags"
 ID_COLUMN: Final = "SK_ID_CURR"
 LABEL_COLUMN: Final = "TARGET"
-EXPECTED_APPLICATION_ROWS: Final = 307511
 FEATURE_VERSION: Final = "v1"
 FEATURE_CONFIGURATION: Final = "full"
 FIRST_STAGE: Final = 1

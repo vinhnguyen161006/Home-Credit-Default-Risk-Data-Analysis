@@ -463,3 +463,13 @@ def test_dashboard_config_with_empty_feature_list_is_rejected(tmp_path: Path) ->
 
     with pytest.raises(config.ConfigError, match="non-empty"):
         config.load_dashboard_config(modified)
+
+
+def test_expected_application_rows_come_from_the_data_contract() -> None:
+    contract_rows = config.load_data_contract().tables[config.APPLICATION_TABLE].rows
+    assert contract_rows == config.EXPECTED_APPLICATION_ROWS
+
+
+def test_expected_holdout_rows_follow_the_split_rounding() -> None:
+    fraction = config.load_model_config().holdout_fraction
+    assert round(fraction * config.EXPECTED_APPLICATION_ROWS) == config.EXPECTED_HOLDOUT_ROWS

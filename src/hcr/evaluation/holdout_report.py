@@ -30,6 +30,7 @@ import polars as pl
 
 from hcr.config import (
     APPLICATION_TABLE,
+    EXPECTED_HOLDOUT_ROWS,
     FEATURE_VERSION,
     ID_COLUMN,
     LABEL_COLUMN,
@@ -57,12 +58,7 @@ from hcr.paths import (
     holdout_usage_path,
     silver_path,
 )
-from hcr.split.make_holdout import (
-    EXPECTED_HOLDOUT_ROWS,
-    HoldoutReadError,
-    load_holdout_ids,
-    read_holdout_labels,
-)
+from hcr.split.make_holdout import HoldoutReadError, load_holdout_ids, read_holdout_labels
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

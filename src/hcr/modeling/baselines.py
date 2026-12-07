@@ -35,6 +35,7 @@ from sklearn.model_selection import cross_val_predict
 from hcr.config import (
     APPLICATION_TABLE,
     EXPECTED_APPLICATION_ROWS,
+    EXPECTED_HOLDOUT_ROWS,
     ID_COLUMN,
     LABEL_COLUMN,
     load_model_config,
@@ -53,10 +54,7 @@ from hcr.modeling.pipeline import (
 )
 from hcr.modeling.train import stratified_folds
 from hcr.paths import holdout_ids_path, silver_path
-from hcr.split.make_holdout import (
-    EXPECTED_HOLDOUT_ROWS,
-    load_holdout_ids,
-)
+from hcr.split.make_holdout import load_holdout_ids
 
 if TYPE_CHECKING:
     from sklearn.pipeline import Pipeline

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Final
 import numpy as np
 import polars as pl
 
-from hcr.config import FEATURE_CONFIGURATION, FEATURE_VERSION, ID_COLUMN
+from hcr.config import EXPECTED_HOLDOUT_ROWS, FEATURE_CONFIGURATION, FEATURE_VERSION, ID_COLUMN
 from hcr.evaluation.holdout_report import select_holdout_rows
 from hcr.modeling.frozen import FrozenModel, load_frozen_model
 from hcr.modeling.scorecard import score_probabilities
@@ -24,7 +24,7 @@ from hcr.paths import (
     scored_applications_path,
     scored_oof_path,
 )
-from hcr.split.make_holdout import EXPECTED_HOLDOUT_ROWS, load_holdout_ids
+from hcr.split.make_holdout import load_holdout_ids
 
 if TYPE_CHECKING:
     from pathlib import Path
